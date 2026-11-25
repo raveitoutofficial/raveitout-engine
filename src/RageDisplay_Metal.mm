@@ -246,6 +246,10 @@ struct RageDisplay_Metal::Impl
 
 	// Textures.
 	std::map<unsigned, MTex> textures;
+	/* Deleted textures wait here and are released when the next frame's
+	 * command buffer completes (by then every earlier frame that could use them
+	 * is done too). Never attach handlers to an already-committed buffer. */
+	NSMutableArray *pendingRelease = nil;
 	unsigned nextTex = 1;
 	unsigned bound[NUM_UNITS] = {};
 	TextureMode texMode[NUM_UNITS] = { TextureMode_Modulate, TextureMode_Modulate };
@@ -333,6 +337,7 @@ RageDisplay_Metal::~RageDisplay_Metal()
 	for( NSUInteger i = 0; i < FRAMES_IN_FLIGHT; ++i )
 		[m->vbufs[i] release];
 	[m->lastCmd release];
+	[m->pendingRelease release];
 	[m->whiteTex release];
 	[m->colorTarget release];
 	[m->depthTarget release];
@@ -434,6 +439,7 @@ RString RageDisplay_Metal::Init( const VideoModeParams &p, bool bAllowUnaccelera
 		for( NSUInteger i = 0; i < FRAMES_IN_FLIGHT; ++i )
 			m->vbufs[i] = [m->device newBufferWithLength:VB_SIZE options:MTLResourceStorageModeShared];
 		m->inFlight = dispatch_semaphore_create( FRAMES_IN_FLIGHT );
+		m->pendingRelease = [[NSMutableArray alloc] init];
 
 		m->pWind = new LowLevelWindow_MacOSX( true );
 	}
@@ -606,7 +612,12 @@ void RageDisplay_Metal::EndFrame()
 	}
 
 	dispatch_semaphore_t sem = m->inFlight;
-	[m->cmd addCompletedHandler:^(id<MTLCommandBuffer>) { dispatch_semaphore_signal( sem ); }];
+	NSMutableArray *toFree = m->pendingRelease;	// textures deleted since the last frame
+	m->pendingRelease = [[NSMutableArray alloc] init];
+	[m->cmd addCompletedHandler:^(id<MTLCommandBuffer>) {
+		[toFree release];
+		dispatch_semaphore_signal( sem );
+	}];
 	[m->cmd commit];
 	[m->lastCmd release];
 	m->lastCmd = m->cmd;	// keep the reference for screenshots / shutdown
@@ -880,7 +891,13 @@ unsigned RageDisplay_Metal::CreateTexture( RagePixelFormat pixfmt, RageSurface *
 	MTLPixelFormat mf;
 	RageSurface *src = ToMetalLayout( img, mf, bOwned );
 
-	MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:mf width:src->w height:src->h mipmapped:bGenerateMipMaps];
+	/* Like RageDisplay_OGL: the texture is rounded up to power-of-two sizes and
+	 * the image goes in its top-left corner. Callers rely on this: e.g. a
+	 * 1280x720 movie gets a 2048x1024 texture and is drawn with texture
+	 * coordinates 0..0.625 x 0..0.703. A texture of the image's exact size
+	 * would show only part of the frame, stretched. */
+	MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:mf
+		width:power_of_two(src->w) height:power_of_two(src->h) mipmapped:bGenerateMipMaps];
 	td.usage = MTLTextureUsageShaderRead;
 	id<MTLTexture> tex = [m->device newTextureWithDescriptor:td];
 	[tex replaceRegion:MTLRegionMake2D(0, 0, src->w, src->h) mipmapLevel:0 withBytes:src->pixels bytesPerRow:src->pitch];
@@ -942,12 +959,8 @@ void RageDisplay_Metal::DeleteTexture( unsigned iTexHandle )
 	m->textures.erase( it );
 	for( int u = 0; u < NUM_UNITS; ++u )
 		if( m->bound[u] == iTexHandle ) m->bound[u] = 0;
-	if( m->cmd )
-		[m->cmd addCompletedHandler:^(id<MTLCommandBuffer>) { [tex release]; }];
-	else if( m->lastCmd && m->lastCmd.status < MTLCommandBufferStatusCompleted )
-		[m->lastCmd addCompletedHandler:^(id<MTLCommandBuffer>) { [tex release]; }];
-	else
-		[tex release];
+	[m->pendingRelease addObject:tex];	// the array keeps it alive until the GPU is done
+	[tex release];
 }
 
 void RageDisplay_Metal::ClearAllTextures()
