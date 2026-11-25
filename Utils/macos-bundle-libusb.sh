@@ -88,8 +88,12 @@ for lib in libusb-0.1.4.dylib libusb-1.0.0.dylib; do
   chmod u+w "$FW/$lib"
   install_name_tool -id "@rpath/$lib" "$FW/$lib" 2>/dev/null
 done
-install_name_tool -change "$PREFIX/lib/libusb-1.0.0.dylib" "@rpath/libusb-1.0.0.dylib" \
-  "$FW/libusb-0.1.4.dylib" 2>/dev/null
+# Point libusb-0.1 at the bundled libusb-1.0, whatever absolute path it was
+# built with (the prefix may have been reached through a symlink).
+DEP=$(otool -L "$FW/libusb-0.1.4.dylib" | awk '/libusb-1\.0\.0\.dylib/ && $1 !~ /^@/ {print $1}')
+if [[ -n $DEP ]]; then
+  install_name_tool -change "$DEP" "@rpath/libusb-1.0.0.dylib" "$FW/libusb-0.1.4.dylib" 2>/dev/null
+fi
 install_name_tool -add_rpath "@loader_path" "$FW/libusb-0.1.4.dylib" 2>/dev/null || true
 
 if [[ -n $OLD ]]; then

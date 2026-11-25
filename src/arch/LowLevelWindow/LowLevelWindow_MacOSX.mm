@@ -807,6 +807,16 @@ void LowLevelWindow_MacOSX::SwapBuffers()
 	CGLFlushDrawable( CGLGetCurrentContext() );
 }
 
+void LowLevelWindow_MacOSX::WaitForVsync()
+{
+	if( !m_CurrentParams.vsync )
+		return;
+	if( g_bRetargetDisplayLink.exchange( false ) )
+		RetargetDisplayLink( ((SMWindowDelegate *)m_WindowDelegate)->m_Window );
+	if( g_DisplayLink != nullptr )
+		WaitForRefreshSinceLastSwap();
+}
+
 void LowLevelWindow_MacOSX::Update()
 {
 	// Keep the system from sleeping or the screen saver from activating.

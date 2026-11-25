@@ -546,6 +546,16 @@ void RageDisplay_Metal::EndFrame()
 	[m->enc release];
 	m->enc = nil;
 
+	// Work time for the FPS/timing log: measured before any waiting (as
+	// RageDisplay_OGL does), so pacing isn't counted as work.
+	static RageTimer s_AfterSwap;
+	RageDisplay::NoteFrameWork( s_AfterSwap.PeekDeltaTime(), GetActualVideoModeParams().rate );
+
+	// Pace to the display's real refresh (as RageDisplay_OGL does): never
+	// present faster than the screen can show.
+	FrameLimitBeforeVsync( GetActualVideoModeParams().rate );
+	m->pWind->WaitForVsync();
+
 	CAMetalLayer *layer = (CAMetalLayer *) m->pWind->GetMetalLayer();
 	id<CAMetalDrawable> drawable = [layer nextDrawable];
 	if( drawable )
@@ -567,9 +577,6 @@ void RageDisplay_Metal::EndFrame()
 	m->lastCmd = m->cmd;	// keep the reference for screenshots / shutdown
 	m->cmd = nil;
 
-	static RageTimer s_AfterSwap;
-	RageDisplay::NoteFrameWork( s_AfterSwap.PeekDeltaTime(), GetActualVideoModeParams().rate );
-	FrameLimitBeforeVsync( GetActualVideoModeParams().rate );
 	FrameLimitAfterVsync();
 	s_AfterSwap.Touch();
 
@@ -676,7 +683,8 @@ void RageDisplay_Metal::DrawModelTriangles( const void *pVerts, int iNumVerts )
 	[m->enc setDepthStencilState:DepthState( m )];
 	[m->enc setCullMode:( m->cull == CULL_BACK ? MTLCullModeBack : (m->cull == CULL_FRONT ? MTLCullModeFront : MTLCullModeNone) )];
 	[m->enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:iNumVerts];
-	StatsAddVerts( iNumVerts );
+	// No StatsAddVerts here: RageDisplay's Draw* wrappers already count, the
+	// same way for every renderer, so the VPF figure matches OpenGL's.
 }
 
 static void ToMVert( const RageSpriteVertex &v, MVert &o )

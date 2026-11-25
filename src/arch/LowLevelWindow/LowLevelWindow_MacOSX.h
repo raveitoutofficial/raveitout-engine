@@ -28,6 +28,9 @@ public:
 	 * before the first TryVideoMode. RageDisplay_Metal sets its device and
 	 * presents to it. */
 	void *GetMetalLayer() const { return m_MetalLayer; }
+	/* Metal mode: wait (if vsync is on) until the display has refreshed since
+	 * the previous frame, using the same display-link pacing as SwapBuffers. */
+	void WaitForVsync();
 	~LowLevelWindow_MacOSX();
 	void *GetProcAddress( RString s );
 	RString TryVideoMode( const VideoModeParams& p, bool& newDeviceOut );
