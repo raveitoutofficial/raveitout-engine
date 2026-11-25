@@ -14,6 +14,7 @@
 #import <OpenGL/gl.h>
 #import <mach-o/dyld.h>
 #import <CoreVideo/CoreVideo.h>
+#import <QuartzCore/CAMetalLayer.h>
 
 #include <atomic>
 #include <chrono>
@@ -415,7 +416,8 @@ void RenderTarget_MacOSX::FinishRenderingTo()
 }
 
 
-LowLevelWindow_MacOSX::LowLevelWindow_MacOSX() : m_Context(nil), m_BGContext(nil), m_CurrentDisplayMode(nil), m_DisplayID(0)
+LowLevelWindow_MacOSX::LowLevelWindow_MacOSX( bool bMetal ) : m_Context(nil), m_BGContext(nil), m_CurrentDisplayMode(nil), m_DisplayID(0),
+	m_bMetal(bMetal), m_MetalLayer(nil)
 {
 	POOL;
 	m_WindowDelegate = [[SMWindowDelegate alloc] init];
@@ -438,6 +440,7 @@ LowLevelWindow_MacOSX::~LowLevelWindow_MacOSX()
 	[m_Context release];
 	[m_BGContext clearDrawable];
 	[m_BGContext release];
+	[m_MetalLayer release];
 	[m_WindowDelegate performSelectorOnMainThread:@selector(closeWindow) withObject:nil waitUntilDone:YES];
 	[m_WindowDelegate release];
 }
@@ -467,6 +470,39 @@ RString LowLevelWindow_MacOSX::TryVideoMode( const VideoModeParams& p, bool& new
 	m_CurrentParams.fDisplayAspectRatio = p.fDisplayAspectRatio;
 
 	g_bRetargetDisplayLink = true; // the window may now be on another display or refresh rate
+
+	if( m_bMetal )
+	{
+		// Metal mode: the window (windowed or borderless fullscreen) gets a
+		// CAMetalLayer. There's no context to rebuild; RageDisplay_Metal owns
+		// the device and presents to this layer.
+		POOL;
+		newDeviceOut = (m_MetalLayer == nil);
+		[m_WindowDelegate performSelectorOnMainThread:@selector(setParams:) withObject:[NSValue valueWithPointer:&p] waitUntilDone:YES];
+		dispatch_sync(dispatch_get_main_queue(), ^{
+			NSView *view = [((SMWindowDelegate *)m_WindowDelegate)->m_Window contentView];
+			if( m_MetalLayer == nil )
+			{
+				CAMetalLayer *layer = [[CAMetalLayer alloc] init];
+				layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+				layer.framebufferOnly = NO;	// the renderer blits its offscreen frame into it
+				layer.contentsScale = 1.0;
+				[view setLayer:layer];		// layer-hosting view
+				[view setWantsLayer:YES];
+				m_MetalLayer = layer;
+			}
+			CAMetalLayer *layer = (CAMetalLayer *)m_MetalLayer;
+			NSSize size = [view frame].size;
+			layer.drawableSize = CGSizeMake( size.width, size.height );
+			layer.displaySyncEnabled = p.vsync ? YES : NO;
+		});
+		m_CurrentParams.windowed = true; // measure the window's view, not the display
+		SetActualParamsFromMode( CGDisplayCurrentMode(kCGDirectMainDisplay) );
+		m_CurrentParams.windowed = p.windowed;
+		m_CurrentParams.vsync = p.vsync;
+		m_CurrentParams.bpp = p.bpp;
+		return RString();
+	}
 
 #define X(x) p.x != m_CurrentParams.x
 	const bool bRebuildContext = X(bpp) || X(windowed) || !m_Context;
@@ -786,7 +822,10 @@ void LowLevelWindow_MacOSX::Update()
 	m_CurrentParams.height = g_iHeight;
 	lock.Unlock(); // Unlock before calling ResolutionChanged().
     dispatch_sync(dispatch_get_main_queue(), ^{
-        [m_Context update];
+        if( m_bMetal )
+            ((CAMetalLayer *)m_MetalLayer).drawableSize = CGSizeMake( m_CurrentParams.width, m_CurrentParams.height );
+        else
+            [m_Context update];
     });
 
 	DISPLAY->ResolutionChanged();

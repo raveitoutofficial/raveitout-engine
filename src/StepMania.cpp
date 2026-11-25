@@ -442,6 +442,10 @@ static void AdjustForChangedSystemCapabilities()
 #include "RageDisplay_GLES2.h"
 #endif
 
+#if defined(MACOSX)
+#include "RageDisplay_Metal.h"
+#endif
+
 #include "RageDisplay_Null.h"
 
 
@@ -786,6 +790,12 @@ RageDisplay *CreateDisplay()
 // TODO: ANGLE/RageDisplay_Modern
 #if defined(SUPPORT_D3D)
 			pRet = new RageDisplay_D3D;
+#endif
+		}
+		else if( sRenderer.CompareNoCase("metal")==0 )
+		{
+#if defined(MACOSX)
+			pRet = new RageDisplay_Metal;	// opt-in; see RageDisplay_Metal.h
 #endif
 		}
 		else if( sRenderer.CompareNoCase("null")==0 )

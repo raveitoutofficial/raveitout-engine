@@ -19,9 +19,15 @@ class LowLevelWindow_MacOSX : public LowLevelWindow
 	id m_BGContext;
 	CFDictionaryRef m_CurrentDisplayMode;
 	CGDirectDisplayID m_DisplayID;
+	bool m_bMetal;		// Metal mode: a CAMetalLayer instead of an OpenGL context
+	id m_MetalLayer;
 
 public:
-	LowLevelWindow_MacOSX();
+	LowLevelWindow_MacOSX( bool bMetal = false );
+	/* Metal mode only: the window's CAMetalLayer (a CAMetalLayer *), or NULL
+	 * before the first TryVideoMode. RageDisplay_Metal sets its device and
+	 * presents to it. */
+	void *GetMetalLayer() const { return m_MetalLayer; }
 	~LowLevelWindow_MacOSX();
 	void *GetProcAddress( RString s );
 	RString TryVideoMode( const VideoModeParams& p, bool& newDeviceOut );
