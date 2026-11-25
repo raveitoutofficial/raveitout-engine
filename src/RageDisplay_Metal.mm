@@ -7,6 +7,7 @@
 #import "RageTextureManager.h"
 #import "RageTimer.h"
 #import "RageUtil.h"
+#import "PrefsManager.h"
 #import "DisplaySpec.h"
 #import "arch/LowLevelWindow/LowLevelWindow_MacOSX.h"
 
@@ -228,8 +229,10 @@ struct RageDisplay_Metal::Impl
 	id<MTLTexture> whiteTex = nil;
 
 	// Offscreen frame (copied to the layer at the end of each frame).
-	id<MTLTexture> colorTarget = nil;
+	id<MTLTexture> colorTarget = nil;	// single-sample (MSAA resolves into it)
 	id<MTLTexture> depthTarget = nil;
+	id<MTLTexture> msColor = nil;		// multisample targets when MSAA is on
+	int msaa = 1;						// samples per pixel (MSAASamples preference)
 	int targetW = 0, targetH = 0;
 
 	// Per-frame state.
@@ -333,6 +336,7 @@ RageDisplay_Metal::~RageDisplay_Metal()
 	[m->whiteTex release];
 	[m->colorTarget release];
 	[m->depthTarget release];
+	[m->msColor release];
 	[m->library release];
 	[m->queue release];
 	[m->device release];
@@ -390,6 +394,11 @@ RString RageDisplay_Metal::Init( const VideoModeParams &p, bool bAllowUnaccelera
 		if( m->library == nil )
 			return ssprintf( "Metal shaders failed to compile: %s", err ? [[err localizedDescription] UTF8String] : "?" );
 
+		// Anti-aliasing: MSAASamples preference (0/1 = off), limited to what the GPU supports.
+		m->msaa = 1;
+		for( int want = PREFSMAN->m_iMSAASamples.Get(); want > 1; want /= 2 )
+			if( [m->device supportsTextureSampleCount:want] ) { m->msaa = want; break; }
+
 		id<MTLFunction> vs = [[m->library newFunctionWithName:@"vs_main"] autorelease];
 		id<MTLFunction> fs = [[m->library newFunctionWithName:@"fs_main"] autorelease];
 		for( int b = 0; b < NUM_BlendMode; ++b )
@@ -399,6 +408,7 @@ RString RageDisplay_Metal::Init( const VideoModeParams &p, bool bAllowUnaccelera
 			d.fragmentFunction = fs;
 			d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
 			d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+			d.rasterSampleCount = m->msaa;
 			FillBlend( d.colorAttachments[0], (BlendMode) b );
 			m->pipelines[b] = [m->device newRenderPipelineStateWithDescriptor:d error:&err];
 			if( m->pipelines[b] == nil )
@@ -433,7 +443,7 @@ RString RageDisplay_Metal::Init( const VideoModeParams &p, bool bAllowUnaccelera
 	if( sError != "" )
 		return sError;
 
-	LOG->Info( "Metal device: %s", [[m->device name] UTF8String] );
+	LOG->Info( "Metal device: %s, MSAA %dx", [[m->device name] UTF8String], m->msaa );
 	return RString();
 }
 
@@ -495,6 +505,8 @@ static void EnsureTargets( RageDisplay_Metal::Impl *m, int w, int h )
 		return;
 	[m->colorTarget release];
 	[m->depthTarget release];
+	[m->msColor release];
+	m->msColor = nil;
 	MTLTextureDescriptor *cd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
 	cd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
 	cd.storageMode = MTLStorageModePrivate;
@@ -502,6 +514,18 @@ static void EnsureTargets( RageDisplay_Metal::Impl *m, int w, int h )
 	MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:w height:h mipmapped:NO];
 	dd.usage = MTLTextureUsageRenderTarget;
 	dd.storageMode = MTLStorageModePrivate;
+	if( m->msaa > 1 )
+	{
+		// Multisample colour + depth; the colour resolves into colorTarget.
+		MTLTextureDescriptor *md = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+		md.textureType = MTLTextureType2DMultisample;
+		md.sampleCount = m->msaa;
+		md.usage = MTLTextureUsageRenderTarget;
+		md.storageMode = MTLStorageModePrivate;
+		m->msColor = [m->device newTextureWithDescriptor:md];
+		dd.textureType = MTLTextureType2DMultisample;
+		dd.sampleCount = m->msaa;
+	}
 	m->depthTarget = [m->device newTextureWithDescriptor:dd];
 	m->targetW = w;
 	m->targetH = h;
@@ -510,10 +534,21 @@ static void EnsureTargets( RageDisplay_Metal::Impl *m, int w, int h )
 static void StartPass( RageDisplay_Metal::Impl *m, bool bClearColor, bool bClearDepth )
 {
 	MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
-	rp.colorAttachments[0].texture = m->colorTarget;
 	rp.colorAttachments[0].loadAction = bClearColor ? MTLLoadActionClear : MTLLoadActionLoad;
 	rp.colorAttachments[0].clearColor = MTLClearColorMake( 0, 0, 0, 0 );
-	rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+	if( m->msColor )
+	{
+		// Draw multisampled; resolve (average) into colorTarget at the end of the
+		// pass, and keep the samples in case ClearZBuffer starts another pass.
+		rp.colorAttachments[0].texture = m->msColor;
+		rp.colorAttachments[0].resolveTexture = m->colorTarget;
+		rp.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+	}
+	else
+	{
+		rp.colorAttachments[0].texture = m->colorTarget;
+		rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+	}
 	rp.depthAttachment.texture = m->depthTarget;
 	rp.depthAttachment.loadAction = bClearDepth ? MTLLoadActionClear : MTLLoadActionLoad;
 	rp.depthAttachment.clearDepth = 1.0;
