@@ -18,6 +18,9 @@
 #include "LoadingWindow/LoadingWindow_MacOSX.h"
 #include "LowLevelWindow/LowLevelWindow_MacOSX.h"
 #include "MemoryCard/MemoryCardDriverThreaded_MacOSX.h"
+// Without this, USBDriver_Impl::DeviceExists()/Create() return false/NULL on
+// macOS and the PIUIO board is never found (fixed at the cabinet 2026-11-26).
+#include "USB/USBDriver_Impl_Libusb.h"
 // PIUIO: Andamiro cabinet I/O board over libusb; idles quietly if not plugged in.
 #define DEFAULT_INPUT_DRIVER_LIST "HID,PIUIO"
 #define DEFAULT_MOVIE_DRIVER_LIST "FFMpeg,Null"
