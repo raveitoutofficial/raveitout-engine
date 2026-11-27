@@ -66,6 +66,8 @@ struct LightsState
 
 class LightsDriver;
 /** @brief Control lights. */
+struct lua_State;
+
 class LightsManager
 {
 public:
@@ -80,6 +82,11 @@ public:
 	void BlinkActorLight( CabinetLight cl );
 	void TurnOffAllLights();
 	void PulseCoinCounter() { ++m_iQueuedCoinCounterPulses; }
+	/* Theme light shows (RIO): keep lights on for fSeconds, on top of whatever
+	 * the current lights mode shows, on any screen. */
+	void FlashCabinetLights( float fSeconds );
+	void FlashPadLights( float fSeconds );
+	void PushSelf( lua_State *L );
 	float GetActorLightLatencySeconds() const;
 
 	void SetLightsMode( LightsMode lm );
@@ -109,6 +116,8 @@ private:
 	float m_fSecsLeftInGameButtonBlink[NUM_GameController][NUM_GameButton];
 	float m_fActorLights[NUM_CabinetLight];	// current "power" of each actor light
 	float m_fSecsLeftInActorLightBlink[NUM_CabinetLight];	// duration to "power" an actor light
+	float m_fSecsLeftInThemeCabinetFlash;
+	float m_fSecsLeftInThemePadFlash;
 
 	vector<LightsDriver*> m_vpDrivers;
 	LightsMode m_LightsMode;

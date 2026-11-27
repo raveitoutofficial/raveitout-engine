@@ -8,6 +8,7 @@
 #include "InputMapper.h"
 #include "Game.h"
 #include "PrefsManager.h"
+#include "LuaManager.h"
 #include "Actor.h"
 #include "Preference.h"
 #include "Foreach.h"
@@ -107,6 +108,17 @@ LightsManager::LightsManager()
 	ZERO( m_fSecsLeftInActorLightBlink );
 	m_iQueuedCoinCounterPulses = 0;
 	m_CoinCounterTimer.SetZero();
+	m_fSecsLeftInThemeCabinetFlash = 0;
+	m_fSecsLeftInThemePadFlash = 0;
+
+	// Register with Lua as LIGHTSMAN.
+	{
+		Lua *L = LUA->Get();
+		lua_pushstring( L, "LIGHTSMAN" );
+		this->PushSelf( L );
+		lua_settable( L, LUA_GLOBALSINDEX );
+		LUA->Release( L );
+	}
 
 	m_LightsMode = LIGHTSMODE_JOINING;
 	RString sDriver = g_sLightsDriver.Get();
@@ -173,6 +185,8 @@ void LightsManager::Update( float fDeltaTime )
 		FOREACH_ENUM( GameController,  gc )
 			FOREACH_ENUM( GameButton,  gb )
 				fapproach( m_fSecsLeftInGameButtonBlink[gc][gb], 0, fDeltaTime );
+		fapproach( m_fSecsLeftInThemeCabinetFlash, 0, fDeltaTime );
+		fapproach( m_fSecsLeftInThemePadFlash, 0, fDeltaTime );
 	}
 
 	// Set new lights state cabinet lights
@@ -446,6 +460,19 @@ void LightsManager::Update( float fDeltaTime )
 	}*/
 
 	
+
+	// Theme light shows (LIGHTSMAN:Flash...) add on top of the mode's lights.
+	if( m_fSecsLeftInThemeCabinetFlash > 0 )
+	{
+		FOREACH_CabinetLight( cl )
+			m_LightsState.m_bCabinetLights[cl] = true;
+	}
+	if( m_fSecsLeftInThemePadFlash > 0 )
+	{
+		FOREACH_ENUM( GameController, gc )
+			FOREACH_ENUM( GameButton, gb )
+				m_LightsState.m_bGameButtonLights[gc][gb] = true;
+	}
 
 	// apply new light values we set above
 	FOREACH( LightsDriver*, m_vpDrivers, iter )
@@ -735,6 +762,16 @@ void LightsManager::BlinkGameButton( GameInput gi )
 	m_fSecsLeftInGameButtonBlink[gi.controller][gi.button] = g_fLightsFalloffSeconds;
 }
 
+void LightsManager::FlashCabinetLights( float fSeconds )
+{
+	m_fSecsLeftInThemeCabinetFlash = max( m_fSecsLeftInThemeCabinetFlash, fSeconds );
+}
+
+void LightsManager::FlashPadLights( float fSeconds )
+{
+	m_fSecsLeftInThemePadFlash = max( m_fSecsLeftInThemePadFlash, fSeconds );
+}
+
 void LightsManager::SetLightsMode( LightsMode lm )
 {
 	m_LightsMode = lm;
@@ -800,6 +837,33 @@ void LightsManager::TurnOffAllLights()
 	FOREACH( LightsDriver*, m_vpDrivers, iter )
 		(*iter)->Reset();
 }
+
+// lua start
+#include "LuaBinding.h"
+
+/** @brief Lets themes flash the cabinet and pad lights (RIO). */
+class LunaLightsManager: public Luna<LightsManager>
+{
+public:
+	static int FlashCabinetLights( T* p, lua_State *L ) { p->FlashCabinetLights( FArg(1) ); COMMON_RETURN_SELF; }
+	static int FlashPadLights( T* p, lua_State *L ) { p->FlashPadLights( FArg(1) ); COMMON_RETURN_SELF; }
+	static int FlashAll( T* p, lua_State *L )
+	{
+		p->FlashCabinetLights( FArg(1) );
+		p->FlashPadLights( FArg(1) );
+		COMMON_RETURN_SELF;
+	}
+
+	LunaLightsManager()
+	{
+		ADD_METHOD( FlashCabinetLights );
+		ADD_METHOD( FlashPadLights );
+		ADD_METHOD( FlashAll );
+	}
+};
+
+LUA_REGISTER_CLASS( LightsManager )
+// lua end
 
 /*
  * (c) 2003-2004 Chris Danford
