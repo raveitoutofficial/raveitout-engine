@@ -141,7 +141,7 @@ bool InputHandler_PIUIO_Libusb::PollOnce()
 /* Byte 0 = P1, byte 2 = P2. Bits 0-1 select the sensor set; bits 2-6 are the
  * pad lamps (UL, UR, C, DL, DR). Lamps follow the "Export" lights driver;
  * if that driver isn't enabled they stay off. Cabinet lamps (marquee, neon)
- * are not mapped yet. */
+ * are added after the pad loop. */
 void InputHandler_PIUIO_Libusb::BuildOutputPacket( int iSensorSet, uint8_t out[PACKET] ) const
 {
 	memset( out, 0, PACKET );
@@ -156,6 +156,15 @@ void InputHandler_PIUIO_Libusb::BuildOutputPacket( int iSensorSet, uint8_t out[P
 				b |= (uint8_t)(1 << (LAMP_SHIFT + k));
 		out[p == 0 ? 0 : 2] = b;
 	}
+
+	/* Cabinet lamps, bit positions from LightsDriver_Linux_PIUIO.cpp (whose
+	 * pad-lamp bits match the ones above, verified on a real cabinet). */
+	if( ls.m_bCabinetLights[LIGHT_MARQUEE_UP_LEFT] )  out[2] |= 0x80;
+	if( ls.m_bCabinetLights[LIGHT_MARQUEE_UP_RIGHT] ) out[3] |= 0x04;
+	if( ls.m_bCabinetLights[LIGHT_MARQUEE_LR_LEFT] )  out[3] |= 0x02;
+	if( ls.m_bCabinetLights[LIGHT_MARQUEE_LR_RIGHT] ) out[3] |= 0x01;
+	if( ls.m_bCabinetLights[LIGHT_BASS_LEFT] || ls.m_bCabinetLights[LIGHT_BASS_RIGHT] )
+		out[1] |= 0x04;
 }
 
 void InputHandler_PIUIO_Libusb::ReleaseAll()
