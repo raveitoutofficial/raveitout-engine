@@ -86,7 +86,9 @@ bool USBDriver_Impl_Libusb::Open( int iVendorID, int iProductID )
 		return false;
 	}
 
-#ifdef LIBUSB_HAS_DETACH_KERNEL_DRIVER_NP
+/* Linux concept: macOS has no kernel driver bound to a vendor-class board like
+ * the PIUIO, and the call returns an error this code treats as fatal. */
+#if defined(LIBUSB_HAS_DETACH_KERNEL_DRIVER_NP) && !defined(MACOSX)
 	// The device may be claimed by a kernel driver. Attempt to reclaim it.
 
 	for( unsigned iface = 0; iface < dev->config->bNumInterfaces; iface++ )
@@ -119,11 +121,17 @@ bool USBDriver_Impl_Libusb::Open( int iVendorID, int iProductID )
 	}
 #endif	// LIBUSB_HAS_DETACH_KERNEL_DRIVER_NP
 
+	/* On macOS, setting the configuration or claiming the interface can fail
+	 * for a device that's already configured, yet control transfers (all the
+	 * PIUIO uses) still work. So there these failures are only warnings;
+	 * elsewhere they stay fatal as before. (Found at the cabinet 2026-11-26.) */
 	if ( !SetConfiguration(dev->config->bConfigurationValue) )
 	{
 		LOG->Warn( "Libusb: usb_set_configuration: %s", usb_strerror() );
+#if !defined(MACOSX)
 		Close();
 		return false;
+#endif
 	}
 	
 	// attempt to claim all interfaces for this device
@@ -132,8 +140,10 @@ bool USBDriver_Impl_Libusb::Open( int iVendorID, int iProductID )
 		if ( !ClaimInterface(i) )
 		{
 			LOG->Warn( "Libusb: usb_claim_interface(%i): %s", i, usb_strerror() );
+#if !defined(MACOSX)
 			Close();
 			return false;
+#endif
 		}
 	}
 
@@ -147,7 +157,11 @@ void USBDriver_Impl_Libusb::Close()
 		return;
 
 	usb_set_altinterface( m_pHandle, 0 );
+#if !defined(MACOSX)
+	/* On macOS a reset re-enumerates the device: it disconnects, reconnects
+	 * at a new address and can trigger the "allow accessory" prompt. */
 	usb_reset( m_pHandle );
+#endif
 	usb_close( m_pHandle );
 	m_pHandle = NULL;
 }
