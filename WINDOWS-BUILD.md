@@ -1,6 +1,6 @@
 # Windows build: hand-off notes
 
-Written on the Mac on 2026-11-26, for the Claude Code session that builds Rave It Out on the Windows PC.
+Written on the Mac on 2026-11-26 (PIUIO section updated 2026-11-28), for the Claude Code session that builds Rave It Out on the Windows PC.
 This repo (`raveitoutofficial/raveitout-engine`, branch **`arm64-macos`**) is the engine plus the
 RaveItOut theme. The Mac build is native arm64; this is the first **Windows x64** build.
 
@@ -34,15 +34,72 @@ advice:** that's from the older fork, and XP is not a target.
    `StepmaniaCore.cmake` around the `find_library(... "${SM_EXTERN_DIR}/ffmpeg/lib")` block), and ship the
    x64 DLLs in `Program/`. Keep it LGPL (no GPL-only components). Record the exact source and version.
 2. **Other 32-bit DLLs in `Program/`:** `libusb0.dll`, `parallel_lights_io.dll`. Replace or drop them for x64.
-3. **PIUIO (pads + lights) is Mac-only in CMake.** `src/arch/InputHandler/InputHandler_PIUIO_Libusb.cpp`
-   (our native driver, libusb-1.0) is only added under `elseif(APPLE)` in `src/CMakeData-arch.cmake`. For
-   Windows: add it to the Windows input sources, link an x64 **libusb-1.0** and ship its DLL. On Windows the
-   board (`0547:1002`) also needs the **WinUSB** driver assigned once: Zadig for the first test; later a
-   built-in one-click setup using **libwdi**. Pad lamps already work in the driver; cabinet lamps (marquee,
-   bass neon) are not mapped yet (see `LightsDriver_PIUIOWrite.cpp` for known bit positions). Untested on
-   real hardware.
+3. **PIUIO (pads + lights) is only wired into the Mac build.** The driver code itself is cross-platform and
+   finished: pads, pad lamps, cabinet lamps (marquee corners, bass neon) and the results light show all
+   worked on a real cabinet from the Mac on 2026-11-26. What's missing on Windows is the build wiring, an x64
+   libusb, and the board's Windows driver. See **"PIUIO on Windows, step by step"** below.
 4. **The Direct3D 9 renderer** (`RageDisplay_D3D.cpp`) also exists. Keep it building: on the Lenovo we'll
    compare OpenGL vs D3D9 frame rates (Intel's Windows OpenGL driver is the weak spot).
+
+## PIUIO on Windows, step by step
+
+How it works today (all platforms):
+- `src/arch/InputHandler/InputHandler_PIUIO_Libusb.cpp` (registered as input driver **`PIUIO`**) runs its own
+  thread. Each loop it writes 8 bytes (sensor select + lamp bits) and reads 8 bytes (inputs) with vendor
+  control request `0xAE`, through `src/arch/USB/USBDriver_Impl_Libusb.cpp`.
+- That USB layer uses the **libusb 0.1 API** (`#include <usb.h>`, `usb_init`, `usb_control_msg`...), not
+  the libusb-1.0 API. On the Mac it's libusb-compat-0.1 on top of libusb-1.0 (see
+  `Utils/macos-bundle-libusb.sh`).
+- Lamps: `BuildOutputPacket` reads the state from `LightsDriver_Export`. The default lights driver is
+  already `"SystemMessage,Export"` (`src/LightsManager.cpp`), and `LightsDriver_Export.cpp` is already in the
+  Windows build, so lights need no extra work once the input driver runs. Lamp bits: P1 pads byte 0 bits
+  2–6, P2 pads byte 2 bits 2–6, marquee UL byte 2 `0x80`, UR byte 3 `0x04`, LL byte 3 `0x02`, LR byte 3
+  `0x01`, bass neon byte 1 `0x04`.
+- Lua `LIGHTSMAN:FlashCabinetLights(s)`, `FlashPadLights(s)` and `FlashAll(s)` drive the results light show
+  (theme `ScreenEvaluationNormal overlay/DanceGrade.lua`). Pure engine/theme code; nothing to port.
+- **Don't add a sleep to the poll loop.** Faster polling = more accurate judgments (user's call).
+
+Steps:
+1. **Add the driver to the Windows build.** In `src/CMakeData-arch.cmake`, the `if(WIN32)` input block
+   (around line 436) lists DirectInput/MIDI/Para/Pump. Add
+   `arch/InputHandler/InputHandler_PIUIO_Libusb.cpp` / `.h` there (they're currently only in the
+   `elseif(APPLE)` block).
+2. **Make it compile with MSVC.** The file has `#include <unistd.h>` and calls `usleep(RECONNECT_DELAY_US)`
+   (lines 9, 83, 97). Neither exists on MSVC. Replace with something portable, for example
+   `std::this_thread::sleep_for(std::chrono::microseconds(...))`, or wrap in `#if defined(_WIN32)` with
+   `Sleep(ms)`. This is the reconnect wait only, not the poll loop.
+3. **Turn it on by default.** In `src/arch/arch_default.h`, the `WINDOWS` block has
+   `DEFAULT_INPUT_DRIVER_LIST "DirectInput,Pump,Para"`. Add `PIUIO` (like the Mac's `"HID,PIUIO"`). It idles
+   quietly when no board is plugged in. (`Pump` is the old Andamiro USB pad driver, unrelated; leave it.)
+   `USB/USBDriver_Impl_Libusb.h` is already included there.
+4. **Pick and link an x64 libusb 0.1-API library.** `extern/libusb/` has `include/usb.h` and a **32-bit**
+   `lib/msvc/libusb.lib`; `Program/libusb0.dll` is also 32-bit. `StepmaniaCore.cmake` (~line 263) and
+   `src/CMakeLists.txt` (~lines 168, 399, 425, 715) already link `libusb.lib` and install `libusb0.dll` on
+   Windows. Two routes; **try A first**:
+   - **A. libusb-win32** (`github.com/mcuee/libusb-win32`, official releases). It provides the 0.1 API
+     natively with **amd64** `libusb.lib` + `libusb0.dll`. Swap the x64 files into `extern/libusb/lib/msvc`
+     and `Program/` (keep its `lusb0_usb.h`/`usb.h` header matching the lib version). Board driver: Zadig →
+     **libusb-win32**. Least code change.
+   - **B. libusb-compat-0.1 on libusb-1.0** (what the Mac does). Board driver: Zadig → **WinUSB**. Needs
+     building libusb-compat with MSVC; more work, but matches the Mac and pairs with a future libwdi
+     one-click installer. Use if A misbehaves.
+   Licenses: libusb-win32's library and libusb/libusb-compat are LGPL; fine to ship as DLLs. Record the
+   exact versions and download URLs in a README next to the DLLs. Download from official project pages only.
+5. **Check the Windows paths in `USBDriver_Impl_Libusb.cpp`.** The macOS workarounds are behind
+   `!defined(MACOSX)`, so Windows takes the normal path: set configuration + claim interface must succeed,
+   and `Close()` calls `usb_reset()`. On the Mac `usb_reset` re-enumerated the board in a loop. **If the
+   board disconnects/reconnects repeatedly on Windows too, guard that `usb_reset` for `_WIN32` as well.**
+   Note also that `usb_find_busses()/usb_find_devices()` run once at startup (static `USBInit`); check
+   whether the reconnect loop finds a board plugged in after launch, and rescan if not.
+6. **Assign the board's Windows driver once (per PC).** Board = VID `0547`, PID `1002` (Cypress EZ-USB FX2).
+   For the first test use **Zadig** (`zadig.akeo.ie`): Options → List All Devices → pick `0547:1002` →
+   choose libusb-win32 (route A) or WinUSB (route B) → Install. **The user runs Zadig themselves** (it
+   installs a system driver). Later: a one-click installer in the launcher using **libwdi** (Zadig's library).
+   Write the steps into a player-facing `docs/PIUIO-Windows.md`.
+7. **Test.** Without the board: the game must start normally and log that PIUIO is idle. With the board
+   (the Lenovo cabinet, or the friend's cabinet): pads on both sides, pad lamps, marquee + neon, and the
+   results light show. Look for `PIUIO` lines in `Logs/log.txt`. Real-hardware testing needs the user at
+   the cabinet.
 
 ## Planned Windows work (in TODO.md on the Mac, summarized)
 
