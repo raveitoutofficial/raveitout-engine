@@ -24,7 +24,7 @@ RIO_CAROUSEL_ITEMS = 19
 -- the same square on top of it (ScreenSelectMusic overlay/songPreview.lua);
 -- a song without a video just shows its jacket.
 RIO_CAROUSEL_SQUARE = 210
-function RioCarouselCenterY() return SCREEN_CENTER_Y - 45 end
+function RioCarouselCenterY() return SCREEN_CENTER_Y - 36 end
 
 -- All sizes are in wheel units. ScreenSelectMusic zooms the wheel by 0.8
 -- (and gives it fov 90, so rotated jackets get real perspective).

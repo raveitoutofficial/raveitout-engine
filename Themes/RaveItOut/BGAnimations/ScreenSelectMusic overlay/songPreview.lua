@@ -320,18 +320,12 @@ return Def.ActorFrame{
 		Def.ActorFrame{
 			Condition=RIO_CAROUSEL;
 			InitCommand=function(self) self:xy(_screen.cx, RioCarouselCenterY()) end;
-			-- Thin neon frame on top of the centre jacket/video.
-			Def.ActorFrame{
+			-- Soft glow around the square (pink, purple haze, faint cyan edge).
+			-- The image's centre is see-through; it is 330 units for the 210 square.
+			LoadActor("carousel_glow")..{
 				InitCommand=function(self)
-					local h = RIO_CAROUSEL_SQUARE / 2 + 2
-					local c = color("#FF2E93")
-					local t = 3
-					self:GetChild("T"):zoomto(h*2+t, t):y(-h):diffuse(c)
-					self:GetChild("B"):zoomto(h*2+t, t):y(h):diffuse(c)
-					self:GetChild("L"):zoomto(t, h*2+t):x(-h):diffuse(c)
-					self:GetChild("R"):zoomto(t, h*2+t):x(h):diffuse(c)
+					self:zoom(RIO_CAROUSEL_SQUARE / 210 * 330 / self:GetWidth())
 				end;
-				Def.Quad{ Name="T" }; Def.Quad{ Name="B" }; Def.Quad{ Name="L" }; Def.Quad{ Name="R" };
 			};
 			-- Info band
 			Def.Quad{
@@ -381,12 +375,12 @@ return Def.ActorFrame{
 
 		--SONG/ARTIST BACKGROUND
 		LoadActor("songartist_name")..{
-			InitCommand=cmd(x,_screen.cx;y,SCREEN_CENTER_Y-170;zoomto,547,46);
+			InitCommand=cmd(x,_screen.cx;y,RIO_CAROUSEL and SCREEN_CENTER_Y-174 or SCREEN_CENTER_Y-170;zoomto,547,RIO_CAROUSEL and 36 or 46);
 		};
 	
 		-- CURRENT SONG NAME
 		LoadFont("bebas/_bebas neue bold 90px")..{	
-			InitCommand=cmd(uppercase,true;x,_screen.cx;y,_screen.cy-171;zoom,0.45;maxwidth,(_screen.w/0.9);skewx,-0.1);
+			InitCommand=cmd(uppercase,true;x,_screen.cx;y,RIO_CAROUSEL and _screen.cy-175 or _screen.cy-171;zoom,RIO_CAROUSEL and 0.35 or 0.45;maxwidth,(_screen.w/0.9);skewx,-0.1);
 			CurrentSongChangedMessageCommand=function(self)
 				local song = GAMESTATE:GetCurrentSong()
 				if song then
@@ -410,7 +404,7 @@ return Def.ActorFrame{
 		};
 		-- CURRENT SONG ARTIST
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{	
-			InitCommand=cmd(uppercase,true;x,_screen.cx;y,_screen.cy-187;zoom,0.2;maxwidth,(_screen.w*2);skewx,-0.1);
+			InitCommand=cmd(uppercase,true;x,_screen.cx;y,RIO_CAROUSEL and _screen.cy-187.5 or _screen.cy-187;zoom,RIO_CAROUSEL and 0.156 or 0.2;maxwidth,(_screen.w*2);skewx,-0.1);
 			CurrentSongChangedMessageCommand=function(self)
 			local song = GAMESTATE:GetCurrentSong();
 				if song then
