@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <vector>
 #include "iOSBridge.h"
 
 extern "C" int sm_main( int argc, char *argv[] );
@@ -388,11 +389,38 @@ static UIColor *PanelColor( int i )
 // The engine ignores these during gameplay.
 static const CGFloat kSwipeStep = 70;	// points of finger travel per wheel step
 
+// Each menu step is a short "press": held ~40 ms, like a finger on a pad. The
+// song wheel only moves if the button is still down when the game reads the
+// press, so press+release at the same instant does nothing. Steps are queued
+// and sent one every 70 ms.
+static std::vector<int> g_MenuQueue;
+static bool g_bMenuBusy = false;
+
+static void MenuPump()
+{
+	if( g_MenuQueue.empty() )
+	{
+		g_bMenuBusy = false;
+		return;
+	}
+	g_bMenuBusy = true;
+	int iPanel = g_MenuQueue.front();
+	g_MenuQueue.erase( g_MenuQueue.begin() );
+	RIO_iOS_MenuEvent( iPanel, 1, NSProcessInfo.processInfo.systemUptime );	// UITouch.timestamp clock
+	dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.040 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		RIO_iOS_MenuEvent( iPanel, 0, NSProcessInfo.processInfo.systemUptime );
+	} );
+	dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.070 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		MenuPump();
+	} );
+}
+
 static void MenuTap( int iPanel )
 {
-	double now = NSProcessInfo.processInfo.systemUptime;	// UITouch.timestamp clock
-	RIO_iOS_MenuEvent( iPanel, 1, now );
-	RIO_iOS_MenuEvent( iPanel, 0, now + 0.001 );
+	if( g_MenuQueue.size() < 12 )
+		g_MenuQueue.push_back( iPanel );
+	if( !g_bMenuBusy )
+		MenuPump();
 }
 
 - (void)onPan:(UIPanGestureRecognizer *)g
@@ -408,14 +436,11 @@ static void MenuTap( int iPanel )
 	}
 	else if( g.state == UIGestureRecognizerStateEnded )
 	{
+		// A quick flick keeps going a few more songs.
 		CGFloat v = -[g velocityInView:g.view].x;
-		int extra = MIN( 10, (int) (fabs(v) / 900) );
-		for( int i = 1; i <= extra; ++i )
-		{
-			int panel = v > 0 ? 4 : 0;
-			dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (i * i * 0.012 * NSEC_PER_SEC)),
-				dispatch_get_main_queue(), ^{ MenuTap( panel ); } );
-		}
+		int extra = MIN( 8, (int) (fabs(v) / 900) );
+		for( int i = 0; i < extra; ++i )
+			MenuTap( v > 0 ? 4 : 0 );
 	}
 }
 
