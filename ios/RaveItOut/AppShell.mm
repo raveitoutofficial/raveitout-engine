@@ -116,7 +116,7 @@ static NSString *LayoutName( int l )
 	int _numPanels;
 	int _layout;
 	int _fingers[10];
-	std::map<void *, int> _touchPanel;	// UITouch -> panel index (-1 = none)
+	std::map<void *, unsigned> _touchPanels;	// UITouch -> bitmask of panels it presses
 	UIButton *_switch;
 	UILabel *_toast;
 }
@@ -277,18 +277,32 @@ static UIColor *PanelColor( int i )
 	l.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
 }
 
-- (int)panelAt:(CGPoint)pt
+// Every panel a touch covers. A touch is a circle (its contact radius), so a
+// finger on the line between two panels presses both, like a foot on a pad.
+- (unsigned)panelsAt:(CGPoint)pt radius:(CGFloat)rad
 {
+	unsigned mask = 0;
 	for( int i = 0; i < _numPanels; ++i )
-		if( CGRectContainsPoint(_rects[i], pt) )
-			return i;
-	return -1;
+	{
+		CGRect r = _rects[i];
+		CGFloat dx = pt.x - MAX( CGRectGetMinX(r), MIN(pt.x, CGRectGetMaxX(r)) );
+		CGFloat dy = pt.y - MAX( CGRectGetMinY(r), MIN(pt.y, CGRectGetMaxY(r)) );
+		if( dx * dx + dy * dy <= rad * rad )
+			mask |= 1u << i;
+	}
+	return mask;
+}
+
+- (unsigned)panelsForTouch:(UITouch *)t
+{
+	CGFloat rad = MIN( MAX(t.majorRadius, 10.0), 40.0 );
+	return [self panelsAt:[t locationInView:self] radius:rad];
 }
 
 // Only the panels and the layout button take touches.
 - (BOOL)pointInside:(CGPoint)pt withEvent:(UIEvent *)event
 {
-	return [self panelAt:pt] >= 0 || CGRectContainsPoint( _switch.frame, pt );
+	return [self panelsAt:pt radius:10] != 0 || CGRectContainsPoint( _switch.frame, pt );
 }
 
 - (void)releaseAll
@@ -301,51 +315,53 @@ static UIColor *PanelColor( int i )
 			RIO_iOS_PanelEvent( i, 0, now );
 			[self applyState:i];
 		}
-	_touchPanel.clear();
+	_touchPanels.clear();
 }
 
-- (void)setTouch:(UITouch *)t panel:(int)p
+- (void)setTouch:(UITouch *)t panels:(unsigned)mask
 {
 	void *key = (__bridge void *) t;
-	auto it = _touchPanel.find( key );
-	int old = it == _touchPanel.end() ? -1 : it->second;
-	if( old == p )
+	auto it = _touchPanels.find( key );
+	unsigned old = it == _touchPanels.end() ? 0 : it->second;
+	if( old == mask )
 		return;
 	[CATransaction begin];
 	[CATransaction setDisableActions:YES];
-	if( old >= 0 && --_fingers[old] == 0 )
-	{
-		RIO_iOS_PanelEvent( old, 0, t.timestamp );
-		[self applyState:old];
-	}
-	if( p >= 0 && _fingers[p]++ == 0 )
-	{
-		RIO_iOS_PanelEvent( p, 1, t.timestamp );
-		[self applyState:p];
-	}
+	for( int i = 0; i < 10; ++i )	// releases first, then presses
+		if( (old & ~mask) & (1u << i) && --_fingers[i] == 0 )
+		{
+			RIO_iOS_PanelEvent( i, 0, t.timestamp );
+			[self applyState:i];
+		}
+	for( int i = 0; i < 10; ++i )
+		if( (mask & ~old) & (1u << i) && _fingers[i]++ == 0 )
+		{
+			RIO_iOS_PanelEvent( i, 1, t.timestamp );
+			[self applyState:i];
+		}
 	[CATransaction commit];
-	if( p >= 0 )
-		_touchPanel[key] = p;
+	if( mask )
+		_touchPanels[key] = mask;
 	else
-		_touchPanel.erase( key );
+		_touchPanels.erase( key );
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
 	for( UITouch *t in touches )
-		[self setTouch:t panel:[self panelAt:[t locationInView:self]]];
+		[self setTouch:t panels:[self panelsForTouch:t]];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
 	for( UITouch *t in touches )
-		[self setTouch:t panel:[self panelAt:[t locationInView:self]]];
+		[self setTouch:t panels:[self panelsForTouch:t]];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
 	for( UITouch *t in touches )
-		[self setTouch:t panel:-1];
+		[self setTouch:t panels:0];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
