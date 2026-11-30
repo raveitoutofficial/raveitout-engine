@@ -39,6 +39,9 @@ t[#t+1] = Def.ActorFrame{
 --PREVIEW BOX
 t[#t+1] = LoadActor("songPreview");
 
+--FOLDER TABS (carousel prototype, Scripts/10 Carousel.lua)
+if RIO_CAROUSEL then t[#t+1] = LoadActor("carousel_tabs"); end;
+
 
 ---DECORATIONS IN GENERAL
 t[#t+1] = Def.ActorFrame {
@@ -114,10 +117,12 @@ t[#t+1] = Def.ActorFrame {
 	
 	--Current Group/Playlist
 	LoadActor("current_group")..{
+		Condition=not RIO_CAROUSEL; --the carousel shows folder tabs instead
 		InitCommand=cmd(x,SCREEN_LEFT;y,SCREEN_TOP+5;horizalign,left;vertalign,top;zoomx,1;cropbottom,0.3);
 	};
 	
 	LoadFont("monsterrat/_montserrat light 60px")..{
+		Condition=not RIO_CAROUSEL;
 		Text=THEME:GetString("ScreenSelectMusic","CURRENT SONGLIST");
 		InitCommand=cmd(horizalign,left;x,SCREEN_LEFT+18;y,SCREEN_TOP+10;zoom,0.185;skewx,-0.1);
 		--Wat? Why would this ever change?
@@ -131,6 +136,7 @@ t[#t+1] = Def.ActorFrame {
 	};
 	
 	LoadFont("monsterrat/_montserrat semi bold 60px")..{
+		Condition=not RIO_CAROUSEL;
 		InitCommand=cmd(horizalign,left;x,SCREEN_LEFT+16;y,SCREEN_TOP+30;zoom,0.6;skewx,-0.25;uppercase,true);
 		OnCommand=function(self)
 			--Maybe this is a bad idea. cur_group isn't set if the channel_system isn't loaded, so just set it manually.
