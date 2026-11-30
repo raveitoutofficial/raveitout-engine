@@ -383,6 +383,10 @@ static UIColor *PanelColor( int i )
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
+	// The system took these touches (usually a multitasking gesture).
+	char line[96];
+	snprintf( line, sizeof(line), "%d touch(es) cancelled by the system", (int) touches.count );
+	RIO_iOS_Log( line );
 	[self touchesEnded:touches withEvent:event];
 }
 @end
@@ -540,10 +544,19 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	[game addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)]];
 
 	NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+	// Pause rendering only when the app is really in the background (no GPU
+	// work allowed there). "Resign active" also fires for brief interruptions
+	// while the game stays on screen, e.g. a four/five-finger multitasking
+	// gesture starting when several fingers are on the pads (doubles); pausing
+	// on that froze the game for about half a second. It is only logged now.
+	[nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
+		usingBlock:^(NSNotification *) { RIO_iOS_Log( "entered background" ); SetAppActive( false ); }];
+	[nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil
+		usingBlock:^(NSNotification *) { SetAppActive( true ); RIO_iOS_Log( "back in foreground" ); }];
 	[nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
-		usingBlock:^(NSNotification *) { SetAppActive( false ); }];
+		usingBlock:^(NSNotification *) { RIO_iOS_Log( "resign active (system gesture or alert?)" ); }];
 	[nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
-		usingBlock:^(NSNotification *) { SetAppActive( true ); }];
+		usingBlock:^(NSNotification *) { RIO_iOS_Log( "active again" ); }];
 
 	RIOPanelView *panels = [[RIOPanelView alloc] initWithFrame:CGRectZero];
 	panels.tag = 42;
@@ -590,9 +603,9 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	s_rateLink.preferredFrameRateRange = CAFrameRateRangeMake( fMax * 0.66f, fMax, fMax );
 	[s_rateLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 	NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-	[nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+	[nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
 		usingBlock:^(NSNotification *) { s_rateLink.paused = YES; }];
-	[nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+	[nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil
 		usingBlock:^(NSNotification *) { s_rateLink.paused = NO; }];
 
 	NSThread *game = [[NSThread alloc] initWithBlock:^{

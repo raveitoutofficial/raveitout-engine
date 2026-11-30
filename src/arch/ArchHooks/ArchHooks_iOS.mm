@@ -85,6 +85,12 @@ void ArchHooks::MountUserFilesystems( const RString & )
 	FILEMAN->Mount( "dir", docs + "/Packages", "/" + SpecialFiles::USER_PACKAGES_DIR );
 }
 
+extern "C" void RIO_iOS_Log( const char *szLine )
+{
+	if( LOG != NULL )
+		LOG->Info( "iOS: %s", szLine );
+}
+
 /*
  * (c) 2026 Rave It Out contributors. Unlicense (public domain).
  */

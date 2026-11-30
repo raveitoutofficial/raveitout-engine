@@ -44,6 +44,9 @@ int RIO_iOS_WaitWhileInactive( void );
 /* Open a URL in Safari. */
 int RIO_iOS_OpenURL( const char *szUrl );
 
+/* Write a line to the game log (callable from the shell, any thread). */
+void RIO_iOS_Log( const char *szLine );
+
 #ifdef __cplusplus
 }
 #endif
