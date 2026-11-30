@@ -19,7 +19,7 @@
 #include "LowLevelWindow/LowLevelWindow_iOS.h"
 #define DEFAULT_INPUT_DRIVER_LIST "iOS"
 #define DEFAULT_MOVIE_DRIVER_LIST "Null"
-#define DEFAULT_SOUND_DRIVER_LIST "Null"
+#define DEFAULT_SOUND_DRIVER_LIST "iOS,Null"
 
 #elif defined(MACOSX)
 #include "ArchHooks/ArchHooks_MacOSX.h"
