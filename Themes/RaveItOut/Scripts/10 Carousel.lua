@@ -18,34 +18,31 @@ RIO_CAROUSEL = true
 
 -- Number of wheel items the engine creates when the carousel is on.
 -- Odd, with enough spare items that no gap shows while scrolling fast.
-RIO_CAROUSEL_ITEMS = 13
+RIO_CAROUSEL_ITEMS = 17
 
--- All sizes are in wheel units. ScreenSelectMusic zooms the wheel by 0.8.
+-- All sizes are in wheel units. ScreenSelectMusic zooms the wheel by 0.8
+-- (and gives it fov 90, so rotated jackets get real perspective).
+--
+-- Look: like a modern arcade jacket carousel. Side jackets are turned about
+-- 58 degrees so they read as a deep fan, packed tightly and overlapping, the
+-- edge nearest the centre in front. The wheel draws outside-in (WheelBase),
+-- so the inner jackets cover the outer ones on both sides.
 local WHEEL_ZOOM   = 0.8
-local JACKET       = 204           -- jacket size in MusicWheelItem Song NormalPart
+local JACKET       = 204               -- jacket size in MusicWheelItem Song NormalPart
 local PREVIEW_HALF = 206 / WHEEL_ZOOM  -- the preview frame is 400 px wide, plus a small margin
-local SIDE_ZOOM    = 0.42          -- side jackets
-local SHRINK       = 0.05          -- each further slot is this much smaller
-local GAP          = 22
+local SIDE_ZOOM    = 0.74              -- side jackets (centre is 1.33)
+local ANGLE        = 58                -- degrees the side jackets are turned
+local FIRST        = PREVIEW_HALF + 70 -- centre of the first side jacket
+local STEP         = 58                -- distance between side jackets
+local SHRINK       = 0.025             -- each further jacket is this much smaller
 
--- x position and zoom of slot k (k >= 0, whole numbers).
+-- x, zoom and angle of slot k (k >= 0, whole numbers), for the right side.
 local function slot(k)
 	if k <= 0 then
 		local z = MUSICWHEEL_SONG_NAMES and 1 or (1 + 1/3)
-		return 0, z
+		return 0, z, 0
 	end
-	local x = PREVIEW_HALF + GAP
-	local z = SIDE_ZOOM
-	for i = 1, k do
-		local zi = SIDE_ZOOM * (1 - SHRINK * (i - 1))
-		if i == 1 then
-			x = x + JACKET * zi / 2
-		else
-			x = x + JACKET * z / 2 + GAP + JACKET * zi / 2
-		end
-		z = zi
-	end
-	return x, z
+	return FIRST + STEP * (k - 1), SIDE_ZOOM * (1 - SHRINK * (k - 1)), ANGLE
 end
 
 -- Precompute the slots once per screen width.
@@ -54,8 +51,8 @@ local function slots()
 	if cache_w ~= SCREEN_WIDTH then
 		cache = {}
 		for k = 0, math.floor(RIO_CAROUSEL_ITEMS / 2) + 1 do
-			local x, z = slot(k)
-			cache[k] = { x = x, z = z }
+			local x, z, r = slot(k)
+			cache[k] = { x = x, z = z, r = r }
 		end
 		cache_w = SCREEN_WIDTH
 	end
@@ -75,11 +72,12 @@ function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
 	s1 = s1 or s0
 	local x = s0.x + (s1.x - s0.x) * f
 	local z = s0.z + (s1.z - s0.z) * f
-	if offsetFromCenter < 0 then x = -x end
+	local r = s0.r + (s1.r - s0.r) * f
+	if offsetFromCenter < 0 then x = -x; r = -r end
 
 	-- Fade out the jackets that run past the screen edge.
 	local edge = (SCREEN_WIDTH / 2) / WHEEL_ZOOM
-	local inner = math.abs(x) - JACKET * z / 2  -- distance from centre to the jacket's inner edge
+	local inner = math.abs(x) - JACKET * z * 0.3  -- roughly where the turned jacket's inner edge is
 	local alpha = 1
 	if inner > edge then
 		alpha = 0
@@ -90,6 +88,7 @@ function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
 	self:visible(alpha > 0)
 	self:x(x)
 	self:zoom(z)
+	self:rotationy(r)
 	self:diffusealpha(alpha)
 end
 

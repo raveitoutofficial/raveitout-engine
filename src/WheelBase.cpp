@@ -142,7 +142,11 @@ void WheelBase::SetPositions()
 			pDisplay->SetVisible( true );
 
 		SetItemPosition(*pDisplay, i, fOffsetFromSelection);
+		// Draw outside-in, centre last, so overlapping jackets (the carousel)
+		// stack correctly on both sides. Items stay below the highlight.
+		pDisplay->SetDrawOrder( -1 - (int) lrintf(fabsf(fOffsetFromSelection) * 100) );
 	}
+	SortByDrawOrder();
 }
 
 void WheelBase::Update( float fDeltaTime )
