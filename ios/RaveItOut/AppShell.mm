@@ -9,6 +9,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <map>
@@ -391,34 +392,49 @@ static const CGFloat kSwipeStep = 70;	// points of finger travel per wheel step
 
 // Each menu step is a short "press": held ~40 ms, like a finger on a pad. The
 // song wheel only moves if the button is still down when the game reads the
-// press, so press+release at the same instant does nothing. Steps are queued
-// and sent one every 70 ms.
-static std::vector<int> g_MenuQueue;
+// press, so press+release at the same instant does nothing.
+//
+// Steps aren't a queue (that replayed every back-and-forth after letting go).
+// g_iPending is a net count: + = next song, - = previous; opposite moves cancel
+// out, and the wheel never lags more than a couple of songs behind the finger.
+// When the finger lifts, only the flick in its last direction carries on,
+// slowing down; touching the screen again stops it.
+static int g_iPending = 0;
+static int g_iCoast = -1;	// -1 = following the finger; 0+ = coasting step count
 static bool g_bMenuBusy = false;
 
-static void MenuPump()
+static void SendMenuPress( int iPanel )
 {
-	if( g_MenuQueue.empty() )
-	{
-		g_bMenuBusy = false;
-		return;
-	}
-	g_bMenuBusy = true;
-	int iPanel = g_MenuQueue.front();
-	g_MenuQueue.erase( g_MenuQueue.begin() );
 	RIO_iOS_MenuEvent( iPanel, 1, NSProcessInfo.processInfo.systemUptime );	// UITouch.timestamp clock
 	dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.040 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		RIO_iOS_MenuEvent( iPanel, 0, NSProcessInfo.processInfo.systemUptime );
 	} );
-	dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.070 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+}
+
+static void MenuPump()
+{
+	if( g_iPending == 0 )
+	{
+		g_bMenuBusy = false;
+		g_iCoast = -1;
+		return;
+	}
+	g_bMenuBusy = true;
+	SendMenuPress( g_iPending > 0 ? 4 : 0 );	// DownRight = next, DownLeft = previous
+	g_iPending += g_iPending > 0 ? -1 : 1;
+	// Following the finger: a step every 70 ms. Coasting: each step a bit later
+	// than the last, so the wheel eases to a stop.
+	double fDelay = 0.070;
+	if( g_iCoast >= 0 )
+		fDelay += 0.030 * g_iCoast++;
+	dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (fDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		MenuPump();
 	} );
 }
 
-static void MenuTap( int iPanel )
+static void MenuStep( int iDir )	// +1 next, -1 previous
 {
-	if( g_MenuQueue.size() < 12 )
-		g_MenuQueue.push_back( iPanel );
+	g_iPending = std::max( -2, std::min( 2, g_iPending + iDir ) );
 	if( !g_bMenuBusy )
 		MenuPump();
 }
@@ -427,26 +443,40 @@ static void MenuTap( int iPanel )
 {
 	CGPoint t = [g translationInView:g.view];
 	if( g.state == UIGestureRecognizerStateBegan )
+	{
 		_panSteps = 0;
+		g_iPending = 0;	// a new touch stops any coasting
+		g_iCoast = -1;
+	}
 	if( g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged )
 	{
 		int steps = (int) (-t.x / kSwipeStep);
-		for( ; _panSteps < steps; ++_panSteps ) MenuTap( 4 );
-		for( ; _panSteps > steps; --_panSteps ) MenuTap( 0 );
+		for( ; _panSteps < steps; ++_panSteps ) MenuStep( +1 );
+		for( ; _panSteps > steps; --_panSteps ) MenuStep( -1 );
 	}
-	else if( g.state == UIGestureRecognizerStateEnded )
+	else if( g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled )
 	{
-		// A quick flick keeps going a few more songs.
-		CGFloat v = -[g velocityInView:g.view].x;
-		int extra = MIN( 8, (int) (fabs(v) / 900) );
-		for( int i = 0; i < extra; ++i )
-			MenuTap( v > 0 ? 4 : 0 );
+		// Only the finger's last direction counts. A flick coasts a few songs
+		// and slows down; a slow release just finishes the step in progress.
+		CGFloat v = -[g velocityInView:g.view].x;	// + = toward next
+		int iDir = v > 0 ? 1 : -1;
+		int extra = g.state == UIGestureRecognizerStateEnded ? std::min( 6, (int) (fabs(v) / 1000) ) : 0;
+		if( extra > 0 )
+			g_iPending = iDir * extra;
+		else if( g_iPending * iDir < 0 || fabs(v) < 150 )
+			g_iPending = 0;	// don't replay a step against the last movement
+		else
+			g_iPending = iDir * std::min( 1, abs(g_iPending) );
+		g_iCoast = 0;
+		if( !g_bMenuBusy )
+			MenuPump();
 	}
 }
 
 - (void)onTap:(UITapGestureRecognizer *)g
 {
-	MenuTap( 2 );
+	g_iPending = 0;	// a tap stops any coasting, then selects
+	SendMenuPress( 2 );
 }
 
 - (void)loadView
