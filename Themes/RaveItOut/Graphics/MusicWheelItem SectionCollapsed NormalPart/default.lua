@@ -1,39 +1,30 @@
 -- Carousel: folders are square jackets the same size as the song jackets
--- (204), so the wheel spacing looks even. Song groups get their own
--- placeholder jacket (Graphics/GroupJackets, made by ios/Art/make_group_jackets.py);
--- any other folder (sorts such as levels or titles) gets the blank jacket
--- with its name written on it.
+-- (204), so the wheel spacing looks even. Song groups get their placeholder
+-- jacket; sort folders (levels, letters...) the RIO sort art on a square
+-- jacket; anything else the blank jacket with its name written on it.
+-- (Helpers in Scripts/10 Carousel.lua.)
 if RIO_CAROUSEL then
 	local SIZE = 204
-	local JACKETS = {	-- a word in the folder name -> jacket
-		{ "worldwide", "worldwide" }, { "season 2", "season2" }, { "miami", "miami" },
-		{ "wip", "wip" }, { "work in progress", "wip" }, { "mixtape", "mixtapes" }, { "easy", "easy" },
-	}
-	local function jacketFor(name)
-		local low = string.lower(name or "")
-		for _, j in ipairs(JACKETS) do
-			if string.find(low, j[1], 1, true) then return j[2] end
-		end
-		return nil
-	end
 	return Def.ActorFrame{
 		Def.Sprite{
+			Name="Jacket";
 			SetMessageCommand=function(self, param)
-				local j = jacketFor(param.Text)
-				self:Load(THEME:GetCurrentThemeDirectory().."Graphics/GroupJackets/"..(j or "generic")..".png", "mipmaps")
+				local group = RioGroupJacket(param.Text)
+				local art = not group and RioSortArt(param.Text)
+				self:Load(group or RioJacketPath(art and "sortbg" or "generic"), "mipmaps")
 				self:scaletoclipped(SIZE, SIZE)
+				-- the art and the name are siblings; tell them what to show
+				local p = self:GetParent()
+				p:GetChild("Art"):visible(art and true or false)
+				if art then p:GetChild("Art"):Load(art, "mipmaps"):scaletoclipped(SIZE, SIZE) end
+				p:GetChild("Name"):settext((group or art) and "" or
+					string.upper((string.gsub(param.Text or "", "^%d%d? ?%- ?", ""))))
 			end;
 		};
+		Def.Sprite{ Name="Art" };
 		LoadFont("bebas/_bebas neue bold 90px")..{
+			Name="Name";
 			InitCommand=function(self) self:y(7):zoom(0.36):maxwidth((SIZE - 20) / 0.36) end;
-			SetMessageCommand=function(self, param)
-				if jacketFor(param.Text) then
-					self:settext("")
-				else
-					-- strip a "01 - " style number prefix, like the folder tabs
-					self:settext(string.upper((string.gsub(param.Text or "", "^%d%d? ?%- ?", ""))))
-				end
-			end;
 		};
 	};
 end

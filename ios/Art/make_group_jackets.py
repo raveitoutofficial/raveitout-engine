@@ -1,7 +1,8 @@
 # Placeholder folder jackets for the song select carousel: one square jacket
 # per song group (same look as the placeholder group banners: diagonal stripes
 # in the group's two colours, a dark band with the name), plus a blank one the
-# theme writes any other folder's name on (sort folders such as levels).
+# theme writes any other folder's name on, and a band-less one the theme
+# puts the RIO sort art on (levels, letters, BPM, years, sort choices).
 # Output: Themes/RaveItOut/Graphics/GroupJackets/*.png (512x512).
 # Usage: python3 make_group_jackets.py <GroupJackets folder>
 import sys, os
@@ -16,6 +17,7 @@ GROUPS = [  # file, name on the jacket, top colour, bottom colour
     ("mixtapes", "MIXTAPES", (227, 162, 33), (211, 108, 40)),
     ("easy", "EASY", (38, 170, 116), (26, 148, 158)),
     ("generic", "", (70, 78, 120), (40, 40, 72)),
+    ("sortbg", None, (70, 78, 120), (40, 40, 72)),  # no band: the theme puts the RIO sort art on it
 ]
 
 def jacket(name, c0, c1):
@@ -35,6 +37,9 @@ def jacket(name, c0, c1):
     v = v.filter(ImageFilter.GaussianBlur(60))
     im = Image.composite(im, Image.new("RGB", (N, N), tuple(c // 2 for c in c1)), v)
     d = ImageDraw.Draw(im, "RGBA")
+    if name is None:
+        d.rectangle((4, 4, N - 5, N - 5), outline=(255, 255, 255, 120), width=4)
+        return im
     bt, bb = 180, 332                        # dark band
     d.rectangle((0, bt, N, bb), fill=(14, 13, 32, 235))
     d.line((0, bt, N, bt), fill=(255, 255, 255, 200), width=3)

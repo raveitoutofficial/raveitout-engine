@@ -109,3 +109,44 @@ function RioWheelTransform(self, offsetFromCenter, itemIndex, numItems)
 	end
 	return RioWheel(self, offsetFromCenter, itemIndex, numItems)
 end
+
+-- Folder jackets (used by the wheel's folder items and the group select).
+-- Song groups get a placeholder jacket from Graphics/GroupJackets (made by
+-- ios/Art/make_group_jackets.py). Sort folders (levels, letters, BPM, years)
+-- show the RIO sort art on the band-less "sortbg" jacket.
+local GROUP_JACKETS = {	-- a word in the folder name -> jacket
+	{ "worldwide", "worldwide" }, { "season 2", "season2" }, { "miami", "miami" },
+	{ "wip", "wip" }, { "work in progress", "wip" }, { "mixtape", "mixtapes" }, { "easy", "easy" },
+}
+function RioJacketPath(file)
+	return THEME:GetCurrentThemeDirectory() .. "Graphics/GroupJackets/" .. file .. ".png"
+end
+-- The jacket for a song group, or nil.
+function RioGroupJacket(name)
+	local low = string.lower(name or "")
+	for _, j in ipairs(GROUP_JACKETS) do
+		if string.find(low, j[1], 1, true) then return RioJacketPath(j[2]) end
+	end
+	return nil
+end
+-- The RIO sort art for a folder the current sort made, or nil.
+function RioSortArt(name)
+	local so = GAMESTATE:GetSortOrder()
+	if not so or not name then return nil end
+	local sort = ToEnumShortString(so)
+	local file = name
+	if sort == "AllDifficultyMeter" or sort == "DoubleAllDifficultyMeter" then
+		local n = tonumber(name)
+		if not n then return nil end
+		file = string.format("%02d", math.max(1, math.min(24, n)))
+	elseif sort == "BPM" then
+		local lo = tonumber((string.gsub(name, "-%d+", "")))
+		if lo and lo >= 500 then file = "500" end
+	elseif sort == "Origin" then
+		local n = tonumber(name)
+		if not n or n < 1990 or n > 2020 then file = "unknown" end
+	end
+	local path = THEME:GetCurrentThemeDirectory() .. "Graphics/SortOrder Banners/" .. sort .. "/" .. file .. ".png"
+	if FILEMAN:DoesFileExist(path) then return path end
+	return nil
+end

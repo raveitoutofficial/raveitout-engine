@@ -55,6 +55,11 @@ local item_mt= {
 				
 
 			
+			-- Carousel: every folder is a square jacket (see set below).
+			Def.Sprite{
+				Name="jacketbg";
+				InitCommand=function(subself) subself:visible(false) end;
+			};
 			Def.Sprite{
 				Name="banner";
 				--InitCommand=cmd(scaletofit,0,0,1,1;);
@@ -139,6 +144,22 @@ local item_mt= {
   			--self.container:GetChild("text"):visible(false);
 		end;
 		self.container:GetChild("banner"):scaletofit(-500,-200,500,200);
+		local bg = self.container:GetChild("jacketbg")
+		bg:visible(false)
+		if RIO_CAROUSEL then
+			-- Square jackets like the song wheel: a song group gets its
+			-- placeholder jacket; anything else (sorts, levels, co-op...) shows
+			-- its RIO art on the square sort jacket.
+			local JACKET = 330
+			local jacket = (info[1] == WHEELTYPE_NORMAL) and RioGroupJacket(info[2])
+			local b = self.container:GetChild("banner")
+			if jacket then
+				b:Load(jacket, "mipmaps")
+			else
+				bg:visible(true):Load(RioJacketPath("sortbg"), "mipmaps"):scaletoclipped(JACKET, JACKET)
+			end
+			b:scaletoclipped(JACKET, JACKET)
+		end
 	end,
 	--[[gettext=function(self)
 		--return self.container:GetChild("text"):gettext()
@@ -450,7 +471,11 @@ local t = Def.ActorFrame{
 	StartSelectingGroupMessageCommand=function(self,params)
 		local curItem = scroller:get_actor_item_at_focus_pos();
 		--SCREENMAN:SystemMessage(ListActorChildren(curItem.container));
-		curItem.container:GetChild("banner"):stoptweening():scaletofit(-500,-200,500,200);
+		if RIO_CAROUSEL then
+			curItem.container:GetChild("banner"):stoptweening():scaletoclipped(330,330);
+		else
+			curItem.container:GetChild("banner"):stoptweening():scaletofit(-500,-200,500,200);
+		end
 		self:stoptweening():linear(.5):diffusealpha(1);
 		SOUND:DimMusic(0.3,65536);
 		MESSAGEMAN:Broadcast("GroupChange");
