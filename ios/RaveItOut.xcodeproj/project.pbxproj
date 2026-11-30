@@ -215,7 +215,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.raveitoutofficial.raveitout";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				TARGETED_DEVICE_FAMILY = 2;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -279,7 +279,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.raveitoutofficial.raveitout";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				TARGETED_DEVICE_FAMILY = 2;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

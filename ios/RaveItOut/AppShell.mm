@@ -404,9 +404,12 @@ static UIColor *PanelColor( int i )
 	// Always render the landscape 16:9 size (screen's long side wide), even
 	// in portrait: the view is still 16:9 there, just smaller, so the layer
 	// scales it down. The engine never sees a size change on rotation.
+	// Width: the biggest 16:9 that fits the screen in landscape (iPad: the
+	// full width; iPhone: limited by the height), or the portrait width.
 	CGSize screen = (self.window.screen ?: UIScreen.mainScreen).bounds.size;
-	CGFloat longSide = MAX( screen.width, screen.height );
-	CGSize px = CGSizeMake( round(longSide * scale), round(round(longSide * 9 / 16) * scale) );
+	CGFloat longSide = MAX( screen.width, screen.height ), shortSide = MIN( screen.width, screen.height );
+	CGFloat w = MAX( MIN(longSide, round(shortSide * 16 / 9)), shortSide );
+	CGSize px = CGSizeMake( round(w * scale), round(round(w * 9 / 16) * scale) );
 	layer.contentsScale = scale;
 	layer.drawableSize = px;
 	g_RenderW = (int) px.width;
@@ -550,14 +553,18 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 - (void)viewDidLayoutSubviews
 {
 	[super viewDidLayoutSubviews];
-	CGRect b = self.view.bounds;
+	// Keep clear of the iPhone's camera cutout (top in portrait, a side in
+	// landscape). The bottom inset (home bar) is ignored: pads may go there.
+	UIEdgeInsets in = self.view.safeAreaInsets;
+	in.bottom = 0;
+	CGRect b = UIEdgeInsetsInsetRect( self.view.bounds, in );
 	// The theme is 16:9: render exactly 16:9 at full width, pinned to the top
 	// (iPad Pro 13": 2752x1548 pixels, leaving a 516-pixel strip for the pads).
 	// Any window shape (landscape, portrait, a resized window): the biggest
 	// 16:9 that fits, centered across, pinned to the top.
 	CGFloat gameW = MIN( b.size.width, round(b.size.height * 16 / 9) );
 	CGFloat gameH = round( gameW * 9 / 16 );
-	[self.view viewWithTag:41].frame = CGRectMake( round((b.size.width - gameW) / 2), 0, gameW, gameH );
+	[self.view viewWithTag:41].frame = CGRectMake( b.origin.x + round((b.size.width - gameW) / 2), b.origin.y, gameW, gameH );
 	RIOPanelView *panels = (RIOPanelView *) [self.view viewWithTag:42];
 	panels.stripTop = gameH;
 	panels.frame = b;	// panels are placed per layout
