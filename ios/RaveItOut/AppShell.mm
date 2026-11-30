@@ -10,7 +10,9 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <Metal/Metal.h>
 #include <atomic>
+#include <condition_variable>
 #include <map>
+#include <mutex>
 #include "iOSBridge.h"
 
 extern "C" int sm_main( int argc, char *argv[] );
@@ -27,6 +29,28 @@ extern "C" void RIO_iOS_GetRenderSize( int *w, int *h ) { *w = g_RenderW; *h = g
 extern "C" int RIO_iOS_GetRefreshRate( void ) { return g_RefreshRate; }
 extern "C" const char *RIO_iOS_GetDataDir( void ) { return g_DataDir; }
 extern "C" const char *RIO_iOS_GetDocumentsDir( void ) { return g_DocsDir; }
+// The engine waits here each frame while the app isn't active (no GPU work in
+// the background).
+static std::mutex g_ActiveLock;
+static std::condition_variable g_ActiveCV;
+static bool g_bActive = true;
+static void SetAppActive( bool b )
+{
+	{
+		std::lock_guard<std::mutex> l( g_ActiveLock );
+		g_bActive = b;
+	}
+	g_ActiveCV.notify_all();
+}
+extern "C" int RIO_iOS_WaitWhileInactive( void )
+{
+	std::unique_lock<std::mutex> l( g_ActiveLock );
+	if( g_bActive )
+		return 0;
+	g_ActiveCV.wait( l, [] { return g_bActive; } );
+	return 1;
+}
+
 extern "C" int RIO_iOS_OpenURL( const char *szUrl )
 {
 	NSURL *url = [NSURL URLWithString:@(szUrl)];
@@ -80,6 +104,7 @@ static NSString *LayoutName( int l )
 }
 
 @interface RIOPanelView : UIView
+@property (nonatomic) CGFloat stripTop;	// the pads live below this y (under the 16:9 game)
 @end
 
 @implementation RIOPanelView
@@ -165,8 +190,13 @@ static UIColor *PanelColor( int i )
 {
 	CGRect b = self.bounds;
 	CGFloat W = b.size.width, H = b.size.height, gap = 8;
+	// The strip under the game; if there is hardly any (a 16:9 screen), the
+	// pads cover the bottom of the game instead.
+	CGFloat strip = H - self.stripTop;
+	if( strip < H * 0.18 )
+		strip = H * 0.26;
 	auto row = [&]( int first, CGFloat x0, CGFloat x1 ) {
-		CGFloat h = H * 0.26, w = (x1 - x0 - gap * 4) / 5;
+		CGFloat h = strip, w = (x1 - x0 - gap * 4) / 5;
 		for( int i = 0; i < 5; ++i )
 			self->_rects[first + i] = CGRectMake( x0 + i * (w + gap), H - h, w, h - gap );
 	};
@@ -182,11 +212,11 @@ static UIColor *PanelColor( int i )
 	case RIOLayout1PRow:
 		_numPanels = 5; row( 0, gap, W - gap ); break;
 	case RIOLayout1PPad: {
-		_numPanels = 5; CGFloat g = H * 0.5; pad( 0, (W - g) / 2, g ); break; }
+		_numPanels = 5; CGFloat g = strip - gap * 2; pad( 0, (W - g) / 2, g ); break; }
 	case RIOLayout2PRow:
 		_numPanels = 10; row( 0, gap, W / 2 - gap * 3 ); row( 5, W / 2 + gap * 3, W - gap ); break;
 	default: {
-		_numPanels = 10; CGFloat g = H * 0.44; pad( 0, gap * 2, g ); pad( 5, W - gap * 2 - g, g ); break; }
+		_numPanels = 10; CGFloat g = strip - gap * 2; pad( 0, W / 4 - g / 2, g ); pad( 5, W * 3 / 4 - g / 2, g ); break; }
 	}
 }
 
@@ -350,18 +380,74 @@ static UIColor *PanelColor( int i )
 @implementation RIOGameViewController
 {
 	BOOL _started;
+	int _panSteps;
+}
+
+// Menus: swipe across the game picture to move (finger left = DownRight =
+// next, like a carousel), a fast flick keeps going a few more, tap = Center.
+// The engine ignores these during gameplay.
+static const CGFloat kSwipeStep = 70;	// points of finger travel per wheel step
+
+static void MenuTap( int iPanel )
+{
+	double now = NSProcessInfo.processInfo.systemUptime;	// UITouch.timestamp clock
+	RIO_iOS_MenuEvent( iPanel, 1, now );
+	RIO_iOS_MenuEvent( iPanel, 0, now + 0.001 );
+}
+
+- (void)onPan:(UIPanGestureRecognizer *)g
+{
+	CGPoint t = [g translationInView:g.view];
+	if( g.state == UIGestureRecognizerStateBegan )
+		_panSteps = 0;
+	if( g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged )
+	{
+		int steps = (int) (-t.x / kSwipeStep);
+		for( ; _panSteps < steps; ++_panSteps ) MenuTap( 4 );
+		for( ; _panSteps > steps; --_panSteps ) MenuTap( 0 );
+	}
+	else if( g.state == UIGestureRecognizerStateEnded )
+	{
+		CGFloat v = -[g velocityInView:g.view].x;
+		int extra = MIN( 10, (int) (fabs(v) / 900) );
+		for( int i = 1; i <= extra; ++i )
+		{
+			int panel = v > 0 ? 4 : 0;
+			dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (i * i * 0.012 * NSEC_PER_SEC)),
+				dispatch_get_main_queue(), ^{ MenuTap( panel ); } );
+		}
+	}
+}
+
+- (void)onTap:(UITapGestureRecognizer *)g
+{
+	MenuTap( 2 );
 }
 
 - (void)loadView
 {
-	RIOGameView *view = [[RIOGameView alloc] initWithFrame:UIScreen.mainScreen.bounds];
+	// Root: black. The game view is 16:9 at the top; the pads fill the strip below.
+	UIView *view = [[UIView alloc] initWithFrame:UIScreen.mainScreen.bounds];
 	view.backgroundColor = UIColor.blackColor;
-	CAMetalLayer *layer = (CAMetalLayer *) view.layer;
+	RIOGameView *game = [[RIOGameView alloc] initWithFrame:CGRectZero];
+	game.tag = 41;
+	game.backgroundColor = UIColor.blackColor;
+	[view addSubview:game];
+	CAMetalLayer *layer = (CAMetalLayer *) game.layer;
 	layer.device = MTLCreateSystemDefaultDevice();
 	layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
 	layer.framebufferOnly = NO;	// RageDisplay_Metal blits its offscreen frame into it
 	g_Layer = layer;
 	self.view = view;
+
+	[game addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)]];
+	[game addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)]];
+
+	NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+	[nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+		usingBlock:^(NSNotification *) { SetAppActive( false ); }];
+	[nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+		usingBlock:^(NSNotification *) { SetAppActive( true ); }];
 
 	RIOPanelView *panels = [[RIOPanelView alloc] initWithFrame:CGRectZero];
 	panels.tag = 42;
@@ -371,7 +457,15 @@ static UIColor *PanelColor( int i )
 - (void)viewDidLayoutSubviews
 {
 	[super viewDidLayoutSubviews];
-	[self.view viewWithTag:42].frame = self.view.bounds;	// panels are placed per layout
+	CGRect b = self.view.bounds;
+	// The theme is 16:9: render exactly 16:9 at full width, pinned to the top
+	// (iPad Pro 13": 2752x1548 pixels, leaving a 516-pixel strip for the pads).
+	CGFloat gameH = MIN( b.size.height, round(b.size.width * 9 / 16) );
+	[self.view viewWithTag:41].frame = CGRectMake( 0, 0, b.size.width, gameH );
+	RIOPanelView *panels = (RIOPanelView *) [self.view viewWithTag:42];
+	panels.stripTop = gameH;
+	panels.frame = b;	// panels are placed per layout
+	[panels setNeedsLayout];
 }
 
 - (void)viewDidAppear:(BOOL)animated

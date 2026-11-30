@@ -3,6 +3,8 @@
 #include "RageTimer.h"
 #include "RageThreads.h"
 #include "archutils/Darwin/iOSBridge.h"
+#include "ScreenManager.h"
+#include "Screen.h"
 
 #include <vector>
 
@@ -15,6 +17,7 @@ namespace
 		int iPanel;		// 0-4 = P1 DownLeft, UpLeft, Center, UpRight, DownRight; 5-9 = P2
 		bool bDown;
 		double fTimestamp;	// seconds, same clock as mach_absolute_time (UITouch.timestamp)
+		bool bMenuOnly;		// from a swipe/tap on the game picture: dropped in gameplay
 	};
 
 	RageMutex *g_pLock = NULL;
@@ -30,7 +33,16 @@ extern "C" void RIO_iOS_PanelEvent( int iPanel, int bDown, double fTimestamp )
 {
 	if( g_pLock == NULL || iPanel < 0 || iPanel >= 10 )
 		return;
-	PanelEvent ev = { iPanel, bDown != 0, fTimestamp };
+	PanelEvent ev = { iPanel, bDown != 0, fTimestamp, false };
+	LockMut( *g_pLock );
+	g_Pending.push_back( ev );
+}
+
+extern "C" void RIO_iOS_MenuEvent( int iPanel, int bDown, double fTimestamp )
+{
+	if( g_pLock == NULL || iPanel < 0 || iPanel >= 10 )
+		return;
+	PanelEvent ev = { iPanel, bDown != 0, fTimestamp, true };
 	LockMut( *g_pLock );
 	g_Pending.push_back( ev );
 }
@@ -54,9 +66,13 @@ void InputHandler_iOS::Update()
 		LockMut( *g_pLock );
 		events.swap( g_Pending );
 	}
+	Screen *pTop = SCREENMAN ? SCREENMAN->GetTopScreen() : NULL;
+	const bool bGameplay = pTop != NULL && pTop->GetScreenType() == gameplay;
 	for( size_t i = 0; i < events.size(); ++i )
 	{
 		const PanelEvent &ev = events[i];
+		if( ev.bMenuOnly && bGameplay && ev.bDown )
+			continue;	// gestures never step on notes (releases still pass, so nothing sticks)
 		const int64_t us = int64_t( ev.fTimestamp * 1000000.0 );
 		RageTimer when( int(us / 1000000), int(us % 1000000) );
 		ButtonPressed( DeviceInput(DEVICE_KEYBOARD, g_PanelKeys[ev.iPanel], ev.bDown ? 1.0f : 0.0f, when) );

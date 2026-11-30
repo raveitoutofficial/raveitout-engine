@@ -17,7 +17,7 @@ static const UInt32 kBitsPerChannel = 32;
 static const UInt32 kBytesPerFrame = kChannelsPerFrame * kBitsPerChannel / 8;
 
 RageSoundDriver_iOS::RageSoundDriver_iOS(): m_fFramesPerHostTick(0), m_OutputUnit(nullptr),
-	m_iSampleRate(0), m_bDone(false), m_bStarted(false), m_pIOThread(nullptr), m_Semaphore("Sound")
+	m_iSampleRate(0), m_bDone(false), m_bStarted(false), m_pIOThread(nullptr), m_pObservers(nullptr), m_Semaphore("Sound")
 {
 }
 
@@ -86,6 +86,22 @@ RString RageSoundDriver_iOS::Init()
 		return ssprintf( "Could not start RemoteIO (%d).", int(error) );
 	m_bStarted = true;
 
+	// Phone calls, Siri, other apps and leaving the app stop the audio unit;
+	// start it again when the interruption ends or the app is active again.
+	AudioUnit unit = m_OutputUnit;
+	void (^restart)(NSNotification *) = ^(NSNotification *note) {
+		if( [note.name isEqualToString:AVAudioSessionInterruptionNotification] &&
+		    [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan )
+			return;
+		[[AVAudioSession sharedInstance] setActive:YES error:nil];
+		AudioOutputUnitStart( unit );
+	};
+	NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+	m_pObservers = [@[
+		[nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil usingBlock:restart],
+		[nc addObserverForName:@"UIApplicationDidBecomeActiveNotification" object:nil queue:nil usingBlock:restart],
+	] retain];	// this file is not ARC
+
 	LOG->Info( "iOS sound: %d Hz, I/O buffer %.1f ms, output latency %.1f ms, route %s",
 		m_iSampleRate, session.IOBufferDuration * 1000, session.outputLatency * 1000,
 		session.currentRoute.outputs.firstObject.portName.UTF8String ?: "?" );
@@ -94,6 +110,14 @@ RString RageSoundDriver_iOS::Init()
 
 RageSoundDriver_iOS::~RageSoundDriver_iOS()
 {
+	if( m_pObservers )
+	{
+		NSArray *observers = (NSArray *) m_pObservers;
+		for( id o in observers )
+			[[NSNotificationCenter defaultCenter] removeObserver:o];
+		[observers release];
+		m_pObservers = nullptr;
+	}
 	if( !m_OutputUnit )
 		return;
 	if( m_bStarted )

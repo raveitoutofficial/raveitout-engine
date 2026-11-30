@@ -14,11 +14,11 @@
 
 
 #elif defined(RIO_IOS)
-// iPad/iPhone (ios-port branch): touch panels, Metal only, no videos yet.
+// iPad/iPhone (ios-port branch): touch panels, Metal only, FFmpeg videos.
 #include "ArchHooks/ArchHooks_iOS.h"
 #include "LowLevelWindow/LowLevelWindow_iOS.h"
 #define DEFAULT_INPUT_DRIVER_LIST "iOS"
-#define DEFAULT_MOVIE_DRIVER_LIST "Null"
+#define DEFAULT_MOVIE_DRIVER_LIST "FFMpeg,Null"
 #define DEFAULT_SOUND_DRIVER_LIST "iOS,Null"
 
 #elif defined(MACOSX)

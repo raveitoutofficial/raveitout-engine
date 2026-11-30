@@ -37,6 +37,7 @@ private:
 	bool m_bDone;
 	bool m_bStarted;
 	RageThreadRegister *m_pIOThread;
+	void *m_pObservers;	// NSArray of notification observers (restart after interruptions)
 	RageSemaphore m_Semaphore;
 };
 

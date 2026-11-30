@@ -31,6 +31,16 @@ const char *RIO_iOS_GetDocumentsDir( void );
  * timestamp = UITouch.timestamp. */
 void RIO_iOS_PanelEvent( int iPanel, int bDown, double fTimestamp );
 
+/* Like RIO_iOS_PanelEvent, but from a gesture on the game picture (swipe =
+ * DownLeft/DownRight steps, tap = Center). Ignored during gameplay, so only
+ * menus such as the song wheel react to it. */
+void RIO_iOS_MenuEvent( int iPanel, int bDown, double fTimestamp );
+
+/* Called by the engine once a frame before presenting. Blocks while the app is
+ * not active (home screen, app switcher, Control Center): iOS doesn't allow GPU
+ * work in the background. Returns 1 if it waited. Implemented in the shell. */
+int RIO_iOS_WaitWhileInactive( void );
+
 /* Open a URL in Safari. */
 int RIO_iOS_OpenURL( const char *szUrl );
 

@@ -205,3 +205,4 @@ UserPrefs/*
 # iPad build outputs (game data, Xcode derived data)
 /ios/build/
 /Build/ios/
+/Build/ios-ffmpeg/

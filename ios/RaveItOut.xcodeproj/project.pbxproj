@@ -169,11 +169,16 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(SRCROOT)/../Build/ios/src",
 					"$(SRCROOT)/../Build/ios/extern",
+					"$(SRCROOT)/../Build/ios-ffmpeg/dest/lib",
 				);
 				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"-force_load",
 					"$(SRCROOT)/../Build/ios/src/libStepMania.a",
+					"-lavformat",
+					"-lavcodec",
+					"-lswscale",
+					"-lavutil",
 					"-llua-5.1",
 					"-ljpeg",
 					"-ljsoncpp",
@@ -228,11 +233,16 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(SRCROOT)/../Build/ios/src",
 					"$(SRCROOT)/../Build/ios/extern",
+					"$(SRCROOT)/../Build/ios-ffmpeg/dest/lib",
 				);
 				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"-force_load",
 					"$(SRCROOT)/../Build/ios/src/libStepMania.a",
+					"-lavformat",
+					"-lavcodec",
+					"-lswscale",
+					"-lavutil",
 					"-llua-5.1",
 					"-ljpeg",
 					"-ljsoncpp",

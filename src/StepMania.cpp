@@ -36,6 +36,10 @@
 #define SUPPORT_OPENGL
 #endif
 
+#if defined(RIO_IOS)
+#include "archutils/Darwin/iOSBridge.h"
+#endif
+
 // StepMania global classes
 #include "ThemeManager.h"
 #include "NoteSkinManager.h"
@@ -718,6 +722,19 @@ bool CheckVideoDefaultSettings()
 #if defined(RIO_IOS)
 	// iPad/iPhone: Metal is the only renderer there is.
 	PREFSMAN->m_sVideoRenderers.Set( "metal" );
+	// The game always fills the view the app shell gives it (16:9 on the iPad,
+	// with the touch pads under it), so the theme's screen shape follows it.
+	{
+		int w = 0, h = 0;
+		RIO_iOS_GetRenderSize( &w, &h );
+		if( w > 0 && h > 0 )
+		{
+			PREFSMAN->m_fDisplayAspectRatio.Set( float(w) / float(h) );
+			PREFSMAN->m_iDisplayWidth.Set( w );
+			PREFSMAN->m_iDisplayHeight.Set( h );
+			LOG->Info( "iOS render size %dx%d, aspect %.4f", w, h, float(w) / float(h) );
+		}
+	}
 #endif
 	LOG->Info( "Video renderers: '%s'", PREFSMAN->m_sVideoRenderers.Get().c_str() );
 	return bSetDefaultVideoParams;
