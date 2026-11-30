@@ -1,5 +1,5 @@
 // Renders the Rave It Out iOS/iPadOS app icon to a 1024px PNG: the Audio Sync icon's
-// look ("RIO", Miami Nights colors), with five glowing pad arrows instead of sound bars.
+// look ("RIO", Miami Nights colors, cyan sound bars).
 // iOS rounds the corners itself, so the tile is full-bleed and opaque.
 // Usage: swift make_icon.swift <out.png>
 import AppKit
@@ -86,48 +86,20 @@ let rb = rio.boundingBoxOfPath
 ctx.drawLinearGradient(fill, start: CGPoint(x: 512, y: rb.maxY), end: CGPoint(x: 512, y: rb.minY), options: [])
 ctx.restoreGState()
 
-// Five pad arrows under the letters: DownLeft, UpLeft, Center, UpRight, DownRight.
-// Same arrow shape as the on-screen pads (pointing up-left, then rotated).
-func arrowPath(_ s: CGFloat) -> CGMutablePath {
-    // Drawn in y-up coordinates: mirror the pad's y-down shape.
-    let pts: [(CGFloat, CGFloat)] = [(-0.5, -0.5), (0.25, -0.5), (0.02, -0.27), (0.5, 0.21),
-                                     (0.21, 0.5), (-0.27, 0.02), (-0.5, 0.25)]
-    let p = CGMutablePath()
-    for (i, q) in pts.enumerated() {
-        let pt = CGPoint(x: q.0 * s, y: -q.1 * s)
-        if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-    }
-    p.closeSubpath()
-    return p
+// Cyan sound-wave bars under the letters, as on the Audio Sync icon.
+let heights: [CGFloat] = [22, 44, 70, 40, 88, 56, 30, 64, 92, 48, 72, 36, 58, 26, 44, 18]
+let barW: CGFloat = 26, gap: CGFloat = 17
+let total = CGFloat(heights.count) * barW + CGFloat(heights.count - 1) * gap
+let baseY: CGFloat = 225
+ctx.setShadow(offset: .zero, blur: 20, color: cyan)
+ctx.setFillColor(cyan)
+for (i, h0) in heights.enumerated() {
+    let h = h0 * 1.15
+    let x = 512 - total / 2 + CGFloat(i) * (barW + gap)
+    ctx.addPath(CGPath(roundedRect: CGRect(x: x, y: baseY - h / 2, width: barW, height: h),
+                       cornerWidth: barW / 2, cornerHeight: barW / 2, transform: nil))
 }
-let arrowS: CGFloat = 118, arrowGap: CGFloat = 52
-let arrowY: CGFloat = 215
-let blue = rgb(0.25, 0.60, 1.0), red = rgb(1.0, 0.25, 0.40), yellow = rgb(1.0, 0.85, 0.22)
-let arrowColors = [blue, red, yellow, red, blue]
-// y-up rotations: UL is the base shape; DL = rotate +90 (ccw), UR = -90, DR = 180.
-let arrowAngles: [CGFloat] = [.pi / 2, 0, 0, -.pi / 2, .pi]
-let rowW = 5 * arrowS + 4 * arrowGap
-for i in 0..<5 {
-    let cx = 512 - rowW / 2 + arrowS / 2 + CGFloat(i) * (arrowS + arrowGap)
-    let shape: CGPath
-    if i == 2 {
-        let c = arrowS * 0.78
-        shape = CGPath(roundedRect: CGRect(x: -c / 2, y: -c / 2, width: c, height: c),
-                       cornerWidth: c * 0.18, cornerHeight: c * 0.18, transform: nil)
-    } else {
-        var r = CGAffineTransform(rotationAngle: arrowAngles[i])
-        shape = arrowPath(arrowS).copy(using: &r)!
-    }
-    var move = CGAffineTransform(translationX: cx, y: arrowY)
-    let placed = shape.copy(using: &move)!
-    ctx.saveGState()
-    ctx.setShadow(offset: .zero, blur: 26, color: arrowColors[i])
-    ctx.setLineJoin(.round)
-    ctx.addPath(placed); ctx.setLineWidth(16); ctx.setStrokeColor(rgb(0.02, 0.0, 0.06)); ctx.strokePath()
-    ctx.restoreGState()
-    ctx.addPath(placed); ctx.setFillColor(arrowColors[i]); ctx.fillPath()
-    ctx.addPath(placed); ctx.setLineWidth(5); ctx.setStrokeColor(rgb(1, 1, 1, 0.9)); ctx.strokePath()
-}
+ctx.fillPath()
 ctx.restoreGState()
 
 // Neon rim, inset so it survives the iOS corner mask.
