@@ -23,8 +23,11 @@ RIO_CAROUSEL_ITEMS = 19
 -- The centre is a square jacket (screen pixels). The preview video plays in
 -- the same square on top of it (ScreenSelectMusic overlay/songPreview.lua);
 -- a song without a video just shows its jacket.
-RIO_CAROUSEL_SQUARE = 210
-function RioCarouselCenterY() return SCREEN_CENTER_Y - 36 end
+RIO_CAROUSEL_SQUARE = 200
+-- Room kept clear above and below the square for its glow: the title bar
+-- ends this far above the square and the info band starts this far below.
+RIO_CAROUSEL_GAP = 17.5
+function RioCarouselCenterY() return SCREEN_CENTER_Y - 42.5 end
 
 -- All sizes are in wheel units. ScreenSelectMusic zooms the wheel by 0.8
 -- (and gives it fov 90, so rotated jackets get real perspective).

@@ -320,23 +320,52 @@ return Def.ActorFrame{
 		Def.ActorFrame{
 			Condition=RIO_CAROUSEL;
 			InitCommand=function(self) self:xy(_screen.cx, RioCarouselCenterY()) end;
-			-- Soft glow around the square (pink, purple haze, faint cyan edge).
-			-- The image's centre is see-through; it is 330 units for the 210 square.
-			LoadActor("carousel_glow")..{
+			-- Soft glow around the square (soft rose pink, purple haze, faint
+			-- cyan edge). It is hidden while the wheel moves and pops in with a
+			-- quick white-pink flash once the wheel stops on a song. Every step
+			-- of the wheel restarts the short wait, so a fast scroll only
+			-- flashes on the song it lands on.
+			-- The images come from ios/Art/make_carousel_glow.py: 40 units of
+			-- glow room left and right, 17 above and below, so the glow stays
+			-- inside RIO_CAROUSEL_GAP and never touches the title or info band.
+			Def.ActorFrame{
+				InitCommand=function(self) self:diffusealpha(0) end;
+				OnCommand=function(self) self:queuecommand("Pop") end;
+				CurrentSongChangedMessageCommand=function(self)
+					self:stoptweening():diffusealpha(0):sleep(0.11):queuecommand("Pop")
+				end;
+				PopCommand=function(self)
+					self:stoptweening():zoom(1.03):diffusealpha(0):decelerate(0.12):zoom(1):diffusealpha(1)
+				end;
+				LoadActor("carousel_glow")..{
+					InitCommand=function(self)
+						self:zoomto(RIO_CAROUSEL_SQUARE + 80, RIO_CAROUSEL_SQUARE + 34)
+					end;
+				};
+			};
+			LoadActor("carousel_flash")..{
 				InitCommand=function(self)
-					self:zoom(RIO_CAROUSEL_SQUARE / 210 * 330 / self:GetWidth())
+					self:zoomto(RIO_CAROUSEL_SQUARE + 80, RIO_CAROUSEL_SQUARE + 34)
+						:blend("BlendMode_Add"):diffusealpha(0)
+				end;
+				OnCommand=function(self) self:queuecommand("Pop") end;
+				CurrentSongChangedMessageCommand=function(self)
+					self:stoptweening():diffusealpha(0):sleep(0.11):queuecommand("Pop")
+				end;
+				PopCommand=function(self)
+					self:stoptweening():diffusealpha(0):linear(0.05):diffusealpha(1):linear(0.3):diffusealpha(0)
 				end;
 			};
 			-- Info band
 			Def.Quad{
 				InitCommand=function(self)
-					self:y(RIO_CAROUSEL_SQUARE / 2 + 17):zoomto(RIO_CAROUSEL_SQUARE + 6, 30)
+					self:y(RIO_CAROUSEL_SQUARE / 2 + RIO_CAROUSEL_GAP + 15):zoomto(RIO_CAROUSEL_SQUARE + 6, 30)
 						:diffuse(color("0,0,0,0.65"))
 				end;
 			};
 			LoadFont("monsterrat/_montserrat semi bold 60px")..{
 				InitCommand=function(self)
-					self:y(RIO_CAROUSEL_SQUARE / 2 + 10):zoom(0.2):skewx(-0.2):uppercase(true)
+					self:y(RIO_CAROUSEL_SQUARE / 2 + RIO_CAROUSEL_GAP + 8):zoom(0.2):skewx(-0.2):uppercase(true)
 						:maxwidth((RIO_CAROUSEL_SQUARE - 10) / 0.2)
 				end;
 				CurrentSongChangedMessageCommand=function(self)
@@ -349,7 +378,7 @@ return Def.ActorFrame{
 			};
 			LoadFont("monsterrat/_montserrat semi bold 60px")..{
 				InitCommand=function(self)
-					self:y(RIO_CAROUSEL_SQUARE / 2 + 24):zoom(0.2):skewx(-0.2):uppercase(true)
+					self:y(RIO_CAROUSEL_SQUARE / 2 + RIO_CAROUSEL_GAP + 22):zoom(0.2):skewx(-0.2):uppercase(true)
 						:maxwidth((RIO_CAROUSEL_SQUARE - 10) / 0.2)
 				end;
 				CurrentSongChangedMessageCommand=function(self)
@@ -375,12 +404,12 @@ return Def.ActorFrame{
 
 		--SONG/ARTIST BACKGROUND
 		LoadActor("songartist_name")..{
-			InitCommand=cmd(x,_screen.cx;y,RIO_CAROUSEL and SCREEN_CENTER_Y-174 or SCREEN_CENTER_Y-170;zoomto,547,RIO_CAROUSEL and 36 or 46);
+			InitCommand=cmd(x,_screen.cx;y,RIO_CAROUSEL and SCREEN_CENTER_Y-178 or SCREEN_CENTER_Y-170;zoomto,547,RIO_CAROUSEL and 36 or 46);
 		};
 	
 		-- CURRENT SONG NAME
 		LoadFont("bebas/_bebas neue bold 90px")..{	
-			InitCommand=cmd(uppercase,true;x,_screen.cx;y,RIO_CAROUSEL and _screen.cy-175 or _screen.cy-171;zoom,RIO_CAROUSEL and 0.35 or 0.45;maxwidth,(_screen.w/0.9);skewx,-0.1);
+			InitCommand=cmd(uppercase,true;x,_screen.cx;y,RIO_CAROUSEL and _screen.cy-179 or _screen.cy-171;zoom,RIO_CAROUSEL and 0.35 or 0.45;maxwidth,(_screen.w/0.9);skewx,-0.1);
 			CurrentSongChangedMessageCommand=function(self)
 				local song = GAMESTATE:GetCurrentSong()
 				if song then
@@ -404,7 +433,7 @@ return Def.ActorFrame{
 		};
 		-- CURRENT SONG ARTIST
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{	
-			InitCommand=cmd(uppercase,true;x,_screen.cx;y,RIO_CAROUSEL and _screen.cy-187.5 or _screen.cy-187;zoom,RIO_CAROUSEL and 0.156 or 0.2;maxwidth,(_screen.w*2);skewx,-0.1);
+			InitCommand=cmd(uppercase,true;x,_screen.cx;y,RIO_CAROUSEL and _screen.cy-191.5 or _screen.cy-187;zoom,RIO_CAROUSEL and 0.156 or 0.2;maxwidth,(_screen.w*2);skewx,-0.1);
 			CurrentSongChangedMessageCommand=function(self)
 			local song = GAMESTATE:GetCurrentSong();
 				if song then
