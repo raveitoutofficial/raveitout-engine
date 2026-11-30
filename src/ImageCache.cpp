@@ -236,6 +236,10 @@ struct ImageTexture: public RageTexture
 		RagePixelFormat pf = m_pImage->format->BitsPerPixel == 8? RagePixelFormat_PAL: RagePixelFormat_RGB5A1;
 		if( !DISPLAY->SupportsTextureFormat(pf) )
 			pf = RagePixelFormat_RGBA4;
+		/* Renderers without 16-bit formats (Metal only takes 32-bit) would
+		 * fail the assert below and crash when banners load. */
+		if( !DISPLAY->SupportsTextureFormat(pf) )
+			pf = RagePixelFormat_RGBA8;
 
 		ASSERT( DISPLAY->SupportsTextureFormat(pf) );
 
