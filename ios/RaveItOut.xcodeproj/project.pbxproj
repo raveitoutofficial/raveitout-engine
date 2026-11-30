@@ -9,10 +9,12 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* AppShell.mm in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* AppShell.mm */; };
 		A10000000000000000000002 /* GameData in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* GameData */; };
+		A10000000000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* AppShell.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = AppShell.mm; sourceTree = "<group>"; };
+		A20000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000002 /* GameData */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GameData; path = build/GameData; sourceTree = SOURCE_ROOT; };
 		A20000000000000000000003 /* RaveItOut.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RaveItOut.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -43,6 +45,7 @@
 			children = (
 				A20000000000000000000001 /* AppShell.mm */,
 				A20000000000000000000004 /* Info.plist */,
+				A20000000000000000000005 /* Assets.xcassets */,
 			);
 			path = RaveItOut;
 			sourceTree = "<group>";
@@ -108,6 +111,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000002 /* GameData in Resources */,
+				A10000000000000000000005 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -165,6 +169,7 @@
 				DEVELOPMENT_TEAM = 8MH4CM739Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../src/archutils/Darwin";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_FILE = RaveItOut/Info.plist;
 				LIBRARY_SEARCH_PATHS = (
 					"$(SRCROOT)/../Build/ios/src",
@@ -229,6 +234,7 @@
 				DEVELOPMENT_TEAM = 8MH4CM739Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../src/archutils/Darwin";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_FILE = RaveItOut/Info.plist;
 				LIBRARY_SEARCH_PATHS = (
 					"$(SRCROOT)/../Build/ios/src",
