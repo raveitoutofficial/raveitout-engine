@@ -28,6 +28,7 @@ for g in "03-Rave It Out Miami Nights" "99-Easy"; do
 done
 
 # First-launch preferences: Rave It Out theme, pump, Metal, full screen.
+# Offset -0.028 s was measured on the iPad Pro M5 speaker with the in-game sync tool.
 cat > "$OUT/SeedPreferences.ini" <<'EOF'
 [Options]
 CurrentGame=pump
@@ -38,6 +39,7 @@ ShowLoadingWindow=0
 Windowed=0
 MSAASamples=4
 ShowStats=1
+GlobalOffsetSeconds=-0.028
 
 [Game-pump]
 Announcer=
