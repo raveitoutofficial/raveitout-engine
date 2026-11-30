@@ -5,6 +5,7 @@
 #include "archutils/Darwin/iOSBridge.h"
 #include "ScreenManager.h"
 #include "Screen.h"
+#include "GameState.h"
 
 #include <vector>
 
@@ -66,13 +67,27 @@ void InputHandler_iOS::Update()
 		LockMut( *g_pLock );
 		events.swap( g_Pending );
 	}
+	// Menu gestures press a JOINED player's buttons: with only Player 2 in, a
+	// swipe or tap must not press Player 1's Center and join Player 1 by
+	// accident. The release uses the same side as its press.
+	static int s_iMenuSide[5] = { 0, 0, 0, 0, 0 };
 	Screen *pTop = SCREENMAN ? SCREENMAN->GetTopScreen() : NULL;
 	const bool bGameplay = pTop != NULL && pTop->GetScreenType() == gameplay;
 	for( size_t i = 0; i < events.size(); ++i )
 	{
-		const PanelEvent &ev = events[i];
+		PanelEvent ev = events[i];
 		if( ev.bMenuOnly && bGameplay && ev.bDown )
 			continue;	// gestures never step on notes (releases still pass, so nothing sticks)
+		if( ev.bMenuOnly && ev.iPanel < 5 )
+		{
+			if( ev.bDown )
+			{
+				const bool bP2Only = GAMESTATE != NULL &&
+					!GAMESTATE->m_bSideIsJoined[PLAYER_1] && GAMESTATE->m_bSideIsJoined[PLAYER_2];
+				s_iMenuSide[ev.iPanel] = bP2Only ? 5 : 0;
+			}
+			ev.iPanel += s_iMenuSide[ev.iPanel];
+		}
 		const int64_t us = int64_t( ev.fTimestamp * 1000000.0 );
 		RageTimer when( int(us / 1000000), int(us % 1000000) );
 		ButtonPressed( DeviceInput(DEVICE_KEYBOARD, g_PanelKeys[ev.iPanel], ev.bDown ? 1.0f : 0.0f, when) );
