@@ -2,7 +2,7 @@
 //
 // UIKit owns the main thread. The engine (libStepMania.a) runs sm_main() on its
 // own thread and draws with Metal into the CAMetalLayer of RIOGameView. Touches
-// on the translucent pump panels at the bottom go to the engine as panel
+// on the translucent pump panels go to the engine as panel
 // presses (see InputHandler_iOS). The engine reaches this file through the plain
 // C functions in archutils/Darwin/iOSBridge.h.
 
@@ -60,22 +60,43 @@ static void PrepareFolders()
 }
 
 // ---------------------------------------------------------------------------
-// Pump panels (translucent, along the bottom). Same behaviour as RIO Touch Lab:
-// each finger is tracked; sliding onto another panel releases the old one.
+// Pump panels (translucent). Same behaviour as RIO Touch Lab: each finger is
+// tracked; sliding onto another panel releases the old one. Panels 0-4 are
+// Player 1 (DownLeft, UpLeft, Center, UpRight, DownRight), 5-9 Player 2.
+// The button in the top-right corner cycles through the layouts; the choice is
+// remembered. The 2P layouts also serve doubles (the same 10 panels).
 // ---------------------------------------------------------------------------
+enum RIOLayout { RIOLayout1PRow, RIOLayout1PPad, RIOLayout2PRow, RIOLayout2PPads, NUM_RIOLayout };
+static NSString *const kLayoutKey = @"RIOPanelLayout";
+static NSString *LayoutName( int l )
+{
+	switch( l )
+	{
+	case RIOLayout1PRow: return @"1P · Row";
+	case RIOLayout1PPad: return @"1P · Pad";
+	case RIOLayout2PRow: return @"2P / Doubles · Row";
+	default: return @"2P / Doubles · Pads";
+	}
+}
+
 @interface RIOPanelView : UIView
 @end
 
 @implementation RIOPanelView
 {
 	NSMutableArray<CAShapeLayer *> *_panels;
-	int _fingers[5];
+	CGRect _rects[10];
+	int _numPanels;
+	int _layout;
+	int _fingers[10];
 	std::map<void *, int> _touchPanel;	// UITouch -> panel index (-1 = none)
+	UIButton *_switch;
+	UILabel *_toast;
 }
 
 static UIColor *PanelColor( int i )
 {
-	switch( i )
+	switch( i % 5 )
 	{
 	case 0: case 4: return [UIColor colorWithRed:0.20 green:0.55 blue:1.00 alpha:1];
 	case 1: case 3: return [UIColor colorWithRed:1.00 green:0.25 blue:0.35 alpha:1];
@@ -90,7 +111,7 @@ static UIColor *PanelColor( int i )
 		self.multipleTouchEnabled = YES;
 		self.backgroundColor = UIColor.clearColor;
 		_panels = [NSMutableArray array];
-		for( int i = 0; i < 5; ++i )
+		for( int i = 0; i < 10; ++i )
 		{
 			CAShapeLayer *l = [CAShapeLayer layer];
 			l.lineWidth = 3;
@@ -98,30 +119,97 @@ static UIColor *PanelColor( int i )
 			[_panels addObject:l];
 			_fingers[i] = 0;
 		}
+		_layout = (int) [[NSUserDefaults standardUserDefaults] integerForKey:kLayoutKey];
+		if( _layout < 0 || _layout >= NUM_RIOLayout )
+			_layout = RIOLayout1PRow;
+
+		_switch = [UIButton buttonWithType:UIButtonTypeSystem];
+		[_switch setImage:[UIImage systemImageNamed:@"square.grid.3x3"] forState:UIControlStateNormal];
+		_switch.tintColor = [UIColor colorWithWhite:1 alpha:0.75];
+		_switch.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
+		_switch.layer.cornerRadius = 12;
+		_switch.accessibilityLabel = @"Switch pad layout";
+		[_switch addTarget:self action:@selector(nextLayout) forControlEvents:UIControlEventTouchUpInside];
+		[self addSubview:_switch];
+
+		_toast = [[UILabel alloc] init];
+		_toast.textColor = UIColor.whiteColor;
+		_toast.font = [UIFont systemFontOfSize:22 weight:UIFontWeightSemibold];
+		_toast.textAlignment = NSTextAlignmentCenter;
+		_toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+		_toast.layer.cornerRadius = 12;
+		_toast.layer.masksToBounds = YES;
+		_toast.alpha = 0;
+		[self addSubview:_toast];
 	}
 	return self;
 }
 
-- (CGRect)rectForPanel:(int)i
+- (void)nextLayout
+{
+	[self releaseAll];
+	_layout = (_layout + 1) % NUM_RIOLayout;
+	[[NSUserDefaults standardUserDefaults] setInteger:_layout forKey:kLayoutKey];
+	[self setNeedsLayout];
+
+	_toast.text = LayoutName( _layout );
+	CGSize sz = [_toast sizeThatFits:CGSizeMake(1000, 100)];
+	_toast.bounds = CGRectMake( 0, 0, sz.width + 40, sz.height + 20 );
+	_toast.center = CGPointMake( self.bounds.size.width / 2, self.bounds.size.height * 0.3 );
+	_toast.alpha = 1;
+	[UIView animateWithDuration:0.4 delay:1.2 options:0 animations:^{ self->_toast.alpha = 0; } completion:nil];
+}
+
+// The panel rectangles for the current layout, in this view's coordinates.
+- (void)computeRects
 {
 	CGRect b = self.bounds;
-	CGFloat gap = 8, w = (b.size.width - gap * 6) / 5;
-	return CGRectMake( gap + i * (w + gap), 0, w, b.size.height - gap );
+	CGFloat W = b.size.width, H = b.size.height, gap = 8;
+	auto row = [&]( int first, CGFloat x0, CGFloat x1 ) {
+		CGFloat h = H * 0.26, w = (x1 - x0 - gap * 4) / 5;
+		for( int i = 0; i < 5; ++i )
+			self->_rects[first + i] = CGRectMake( x0 + i * (w + gap), H - h, w, h - gap );
+	};
+	// Like the real pad: corners are the arrows, the middle is the center panel.
+	auto pad = [&]( int first, CGFloat x0, CGFloat size ) {
+		CGFloat c = (size - gap * 2) / 3, y0 = H - gap - size;
+		const int col[5] = { 0, 0, 1, 2, 2 }, rowi[5] = { 2, 0, 1, 0, 2 };	// DL UL C UR DR
+		for( int i = 0; i < 5; ++i )
+			self->_rects[first + i] = CGRectMake( x0 + col[i] * (c + gap), y0 + rowi[i] * (c + gap), c, c );
+	};
+	switch( _layout )
+	{
+	case RIOLayout1PRow:
+		_numPanels = 5; row( 0, gap, W - gap ); break;
+	case RIOLayout1PPad: {
+		_numPanels = 5; CGFloat g = H * 0.5; pad( 0, (W - g) / 2, g ); break; }
+	case RIOLayout2PRow:
+		_numPanels = 10; row( 0, gap, W / 2 - gap * 3 ); row( 5, W / 2 + gap * 3, W - gap ); break;
+	default: {
+		_numPanels = 10; CGFloat g = H * 0.44; pad( 0, gap * 2, g ); pad( 5, W - gap * 2 - g, g ); break; }
+	}
 }
 
 - (void)layoutSubviews
 {
 	[super layoutSubviews];
+	[self computeRects];
+	CGRect b = self.bounds;
+	_switch.frame = CGRectMake( b.size.width - 56 - 12, 12, 56, 56 );
+
 	[CATransaction begin];
 	[CATransaction setDisableActions:YES];
-	for( int i = 0; i < 5; ++i )
+	for( int i = 0; i < 10; ++i )
 	{
-		CGRect r = [self rectForPanel:i];
 		CAShapeLayer *l = _panels[i];
+		l.hidden = i >= _numPanels;
+		if( l.hidden )
+			continue;
+		CGRect r = _rects[i];
 		l.frame = r;
 		CGFloat s = MIN( r.size.width, r.size.height ) * 0.55;
 		UIBezierPath *p;
-		if( i == 2 )
+		if( i % 5 == 2 )
 			p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(-s/2, -s/2, s, s) cornerRadius:s * 0.18];
 		else
 		{
@@ -135,7 +223,7 @@ static UIColor *PanelColor( int i )
 			[p addLineToPoint:CGPointMake(-s/2, s*0.25)];
 			[p closePath];
 			const CGFloat angle[5] = { -M_PI_2, 0, 0, M_PI_2, M_PI };	// DL, UL, C, UR, DR
-			[p applyTransform:CGAffineTransformMakeRotation(angle[i])];
+			[p applyTransform:CGAffineTransformMakeRotation(angle[i % 5])];
 		}
 		[p applyTransform:CGAffineTransformMakeTranslation(r.size.width/2, r.size.height/2)];
 		l.path = p.CGPath;
@@ -159,10 +247,29 @@ static UIColor *PanelColor( int i )
 
 - (int)panelAt:(CGPoint)pt
 {
-	for( int i = 0; i < 5; ++i )
-		if( CGRectContainsPoint([self rectForPanel:i], pt) )
+	for( int i = 0; i < _numPanels; ++i )
+		if( CGRectContainsPoint(_rects[i], pt) )
 			return i;
 	return -1;
+}
+
+// Only the panels and the layout button take touches.
+- (BOOL)pointInside:(CGPoint)pt withEvent:(UIEvent *)event
+{
+	return [self panelAt:pt] >= 0 || CGRectContainsPoint( _switch.frame, pt );
+}
+
+- (void)releaseAll
+{
+	double now = NSProcessInfo.processInfo.systemUptime;	// same clock as UITouch.timestamp
+	for( int i = 0; i < 10; ++i )
+		if( _fingers[i] > 0 )
+		{
+			_fingers[i] = 0;
+			RIO_iOS_PanelEvent( i, 0, now );
+			[self applyState:i];
+		}
+	_touchPanel.clear();
 }
 
 - (void)setTouch:(UITouch *)t panel:(int)p
@@ -264,9 +371,7 @@ static UIColor *PanelColor( int i )
 - (void)viewDidLayoutSubviews
 {
 	[super viewDidLayoutSubviews];
-	CGRect b = self.view.bounds;
-	CGFloat h = b.size.height * 0.26;
-	[self.view viewWithTag:42].frame = CGRectMake( 0, b.size.height - h, b.size.width, h );
+	[self.view viewWithTag:42].frame = self.view.bounds;	// panels are placed per layout
 }
 
 - (void)viewDidAppear:(BOOL)animated
