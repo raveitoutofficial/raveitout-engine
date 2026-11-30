@@ -197,34 +197,51 @@ static UIColor *PanelColor( int i )
 	CGFloat strip = H - self.stripTop;
 	if( strip < H * 0.18 )
 		strip = H * 0.26;
+	// Portrait leaves a tall strip: keep row panels at most 1.6x as tall as
+	// wide, sitting at the bottom where the hands are.
 	auto row = [&]( int first, CGFloat x0, CGFloat x1 ) {
-		CGFloat h = strip, w = (x1 - x0 - gap * 4) / 5;
+		CGFloat w = (x1 - x0 - gap * 4) / 5, h = MIN( strip, w * 1.6 + gap );
 		for( int i = 0; i < 5; ++i )
 			self->_rects[first + i] = CGRectMake( x0 + i * (w + gap), H - h, w, h - gap );
 	};
-	// Like the real pad: corners are the arrows, the middle is the center panel.
+	// Like the real pad (about 877 mm square): the corner arrows are tall
+	// rectangles, 277 x 337 mm; the center is a smaller 277 mm square. The
+	// corners run past the center's top and bottom; small plates fill the
+	// gaps between the side arrows. Proportions from a full-size replica.
 	auto pad = [&]( int first, CGFloat x0, CGFloat size ) {
-		CGFloat c = (size - gap * 2) / 3, y0 = H - gap - size;
-		const int col[5] = { 0, 0, 1, 2, 2 }, rowi[5] = { 2, 0, 1, 0, 2 };	// DL UL C UR DR
-		for( int i = 0; i < 5; ++i )
-			self->_rects[first + i] = CGRectMake( x0 + col[i] * (c + gap), y0 + rowi[i] * (c + gap), c, c );
+		CGFloat y0 = H - gap - size;
+		CGFloat u = (size - gap * 2) / 833;	// one column: 337 + 159 + 337 mm
+		CGFloat cw = (size - gap * 2) / 3;	// column width (277 mm)
+		CGFloat ch = 337 * u, cs = 277 * u;	// corner height, center size
+		CGFloat xr = x0 + size - cw, yb = y0 + size - ch;
+		self->_rects[first + 0] = CGRectMake( x0, yb, cw, ch );	// DownLeft
+		self->_rects[first + 1] = CGRectMake( x0, y0, cw, ch );	// UpLeft
+		self->_rects[first + 2] = CGRectMake( x0 + (size - cs) / 2, y0 + (size - cs) / 2, cs, cs );	// Center
+		self->_rects[first + 3] = CGRectMake( xr, y0, cw, ch );	// UpRight
+		self->_rects[first + 4] = CGRectMake( xr, yb, cw, ch );	// DownRight
 	};
 	switch( _layout )
 	{
 	case RIOLayout1PRow:
 		_numPanels = 5; row( 0, gap, W - gap ); break;
 	case RIOLayout1PPad: {
-		_numPanels = 5; CGFloat g = strip - gap * 2; pad( 0, (W - g) / 2, g ); break; }
+		_numPanels = 5; CGFloat g = MIN( strip - gap * 2, W - gap * 2 ); pad( 0, (W - g) / 2, g ); break; }
 	case RIOLayout2PRow:
 		_numPanels = 10; row( 0, gap, W / 2 - gap * 3 ); row( 5, W / 2 + gap * 3, W - gap ); break;
 	default: {
-		_numPanels = 10; CGFloat g = strip - gap * 2; pad( 0, W / 4 - g / 2, g ); pad( 5, W * 3 / 4 - g / 2, g ); break; }
+		_numPanels = 10; CGFloat g = MIN( strip - gap * 2, W / 2 - gap * 3 ); pad( 0, W / 4 - g / 2, g ); pad( 5, W * 3 / 4 - g / 2, g ); break; }
 	}
 }
 
 - (void)layoutSubviews
 {
 	[super layoutSubviews];
+	static CGSize s_lastSize;
+	if( !CGSizeEqualToSize(s_lastSize, self.bounds.size) )
+	{
+		s_lastSize = self.bounds.size;	// rotated: fingers no longer match
+		[self releaseAll];
+	}
 	[self computeRects];
 	CGRect b = self.bounds;
 	_switch.frame = CGRectMake( b.size.width - 56 - 12, 12, 56, 56 );
@@ -384,7 +401,12 @@ static UIColor *PanelColor( int i )
 	[super layoutSubviews];
 	CAMetalLayer *layer = (CAMetalLayer *) self.layer;
 	CGFloat scale = self.window.screen.nativeScale ?: UIScreen.mainScreen.nativeScale;
-	CGSize px = CGSizeMake( round(self.bounds.size.width * scale), round(self.bounds.size.height * scale) );
+	// Always render the landscape 16:9 size (screen's long side wide), even
+	// in portrait: the view is still 16:9 there, just smaller, so the layer
+	// scales it down. The engine never sees a size change on rotation.
+	CGSize screen = (self.window.screen ?: UIScreen.mainScreen).bounds.size;
+	CGFloat longSide = MAX( screen.width, screen.height );
+	CGSize px = CGSizeMake( round(longSide * scale), round(round(longSide * 9 / 16) * scale) );
 	layer.contentsScale = scale;
 	layer.drawableSize = px;
 	g_RenderW = (int) px.width;
@@ -531,8 +553,11 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	CGRect b = self.view.bounds;
 	// The theme is 16:9: render exactly 16:9 at full width, pinned to the top
 	// (iPad Pro 13": 2752x1548 pixels, leaving a 516-pixel strip for the pads).
-	CGFloat gameH = MIN( b.size.height, round(b.size.width * 9 / 16) );
-	[self.view viewWithTag:41].frame = CGRectMake( 0, 0, b.size.width, gameH );
+	// Any window shape (landscape, portrait, a resized window): the biggest
+	// 16:9 that fits, centered across, pinned to the top.
+	CGFloat gameW = MIN( b.size.width, round(b.size.height * 16 / 9) );
+	CGFloat gameH = round( gameW * 9 / 16 );
+	[self.view viewWithTag:41].frame = CGRectMake( round((b.size.width - gameW) / 2), 0, gameW, gameH );
 	RIOPanelView *panels = (RIOPanelView *) [self.view viewWithTag:42];
 	panels.stripTop = gameH;
 	panels.frame = b;	// panels are placed per layout
@@ -564,7 +589,7 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
 @end
 
 // ---------------------------------------------------------------------------
