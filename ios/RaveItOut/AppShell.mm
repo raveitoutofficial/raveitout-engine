@@ -7,7 +7,7 @@
 // C functions in archutils/Darwin/iOSBridge.h.
 
 #import <UIKit/UIKit.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
 #include <algorithm>
 #include <atomic>
@@ -580,6 +580,21 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	g_RefreshRate = (int) self.view.window.screen.maximumFramesPerSecond;
 	[self.view layoutIfNeeded];
 
+	// ProMotion iPhones run a plain CAMetalLayer at 60 Hz unless the app asks
+	// for more. An idle display link asking for the full rate tells iOS to
+	// drive the screen at 120 Hz (with CADisableMinimumFrameDurationOnPhone).
+	// It is paused while the app is in the background.
+	static CADisplayLink *s_rateLink;
+	s_rateLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(rateTick:)];
+	float fMax = (float) g_RefreshRate;
+	s_rateLink.preferredFrameRateRange = CAFrameRateRangeMake( fMax * 0.66f, fMax, fMax );
+	[s_rateLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+	NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+	[nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+		usingBlock:^(NSNotification *) { s_rateLink.paused = YES; }];
+	[nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+		usingBlock:^(NSNotification *) { s_rateLink.paused = NO; }];
+
 	NSThread *game = [[NSThread alloc] initWithBlock:^{
 		static char arg0[] = "StepMania";
 		char *argv[] = { arg0, NULL };
@@ -593,6 +608,7 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	[game start];
 }
 
+- (void)rateTick:(CADisplayLink *)link {}	// only there to ask for the full refresh rate
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
