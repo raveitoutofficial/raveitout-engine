@@ -434,12 +434,19 @@ static UIColor *PanelColor( int i )
 {
 	BOOL _started;
 	int _panSteps;
+	int _panAxis;		// 0 = not decided yet, 1 = sideways (wheel), 2 = up/down (song group)
+	BOOL _groupSent;
 }
 
 // Menus: swipe across the game picture to move (finger left = DownRight =
 // next, like a carousel), a fast flick keeps going a few more, tap = Center.
 // The engine ignores these during gameplay.
 static const CGFloat kSwipeStep = 70;	// points of finger travel per wheel step
+// Swipe up = UpRight (next song group), swipe down = UpLeft (previous group),
+// once per swipe. The theme turns on ChangeGroupsWithGameButtons, so these
+// do the same as stepping on those panels.
+static const CGFloat kGroupSwipe = 60;	// points of upward/downward travel
+static const CGFloat kAxisDecide = 18;	// travel before the swipe's direction is decided
 
 // Each menu step is a short "press": held ~40 ms, like a finger on a pad. The
 // song wheel only moves if the button is still down when the game reads the
@@ -496,9 +503,25 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	if( g.state == UIGestureRecognizerStateBegan )
 	{
 		_panSteps = 0;
+		_panAxis = 0;
+		_groupSent = NO;
 		g_iPending = 0;	// a new touch stops any coasting
 		g_iCoast = -1;
 	}
+	if( _panAxis == 0 && hypot( t.x, t.y ) >= kAxisDecide )
+		_panAxis = fabs( t.y ) > fabs( t.x ) ? 2 : 1;
+	if( _panAxis == 2 )
+	{
+		if( !_groupSent && fabs( t.y ) >= kGroupSwipe &&
+		    (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) )
+		{
+			_groupSent = YES;
+			SendMenuPress( t.y < 0 ? 3 : 1 );	// up = UpRight, down = UpLeft
+		}
+		return;
+	}
+	if( _panAxis == 0 && g.state != UIGestureRecognizerStateEnded && g.state != UIGestureRecognizerStateCancelled )
+		return;
 	if( g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged )
 	{
 		int steps = (int) (-t.x / kSwipeStep);
