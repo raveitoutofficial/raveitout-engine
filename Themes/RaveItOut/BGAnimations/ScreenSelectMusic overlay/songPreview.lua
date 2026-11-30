@@ -48,16 +48,19 @@ return Def.ActorFrame{
 	
 		Def.Sprite{
 			Texture="preview_shine";
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,center;zoomx,0.65;zoomy,0.7;x,_screen.cx;y,_screen.cy;SetAllStateDelays,0.03;animate,false;setstate,0;);
 			CurrentSongChangedMessageCommand=cmd(stoptweening;diffusealpha,1;animate,true;setstate,0;);
 			AnimationFinishedCommand=cmd(animate,false;setstate,0;diffusealpha,0);
 		};
 
 		LoadActor("preview_frame")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,center;zoomto,400,250;x,_screen.cx;y,_screen.cy-30);
 		};
 		--Song background. ONLY IF THERE IS NO BGA!
 		Def.Sprite{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(x,_screen.cx;y,_screen.cy-30;diffusealpha,0);
 			CurrentSongChangedMessageCommand=function(self)
 				self:stoptweening():diffusealpha(0);
@@ -89,7 +92,13 @@ return Def.ActorFrame{
 		};
 		Def.Sprite{
 			--Name = "BGAPreview";
-			InitCommand=cmd(x,_screen.cx;y,_screen.cy-30);
+			InitCommand=function(self)
+				if RIO_CAROUSEL then
+					self:xy(_screen.cx, RioCarouselCenterY())
+				else
+					self:xy(_screen.cx, _screen.cy-30)
+				end
+			end;
 			CurrentSongChangedMessageCommand=cmd(stoptweening;Load,nil;sleep,.4;queuecommand,"PlayVid2");
 			PlayVid2Command=function(self)
 				local song = GAMESTATE:GetCurrentSong()
@@ -97,7 +106,14 @@ return Def.ActorFrame{
 				if song and song:HasPreviewVid() then
 					self:Load(GAMESTATE:GetCurrentSong():GetPreviewVidPath());
 					self:diffusealpha(0);
-					self:zoomto(384,232);
+					if RIO_CAROUSEL then
+						-- Square, like the jackets. Wide videos are cropped to fill;
+						-- square cuts fill it exactly.
+						local sq = RIO_CAROUSEL_SQUARE
+						self:scaletoclipped(sq, sq);
+					else
+						self:zoomto(384,232);
+					end
 					self:linear(0.2);
 					--[[
 					This worked when we were reading the #PREVIEWVID directly,
@@ -147,11 +163,13 @@ return Def.ActorFrame{
 		};]]
 	
 		LoadActor("preview_songinfo")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,center;zoomto,385,75;x,_screen.cx;y,_screen.cy+50;diffusealpha,1);
 		};
 	
 		--Song jacket/album art
 		Def.Sprite {
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(Load,nil;diffusealpha,0;zoomto,70,70;horizalign,left;x,_screen.cx-190;y,_screen.cy+50);
 			CurrentSongChangedMessageCommand=function(self)
 				(cmd(stoptweening;Load,nil;diffusealpha,0;))(self);
@@ -169,6 +187,7 @@ return Def.ActorFrame{
 
 		--Genre display
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;x,_screen.cx-115;y,_screen.cy+25.75;zoom,0.6;skewx,-0.2);
 			CurrentSongChangedMessageCommand=function(self)
 				self:settext("GENRE:");
@@ -176,6 +195,7 @@ return Def.ActorFrame{
 			end;
 		};
 		LoadFont("monsterrat/_montserrat light 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;uppercase,true;x,_screen.cx-67.5;y,_screen.cy+25.5);
 			CurrentSongChangedMessageCommand=function(self)
 				if not GAMESTATE:GetCurrentSong() then return end;
@@ -186,6 +206,7 @@ return Def.ActorFrame{
 	
 		--Year display
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;x,_screen.cx-115;y,_screen.cy+40.75;zoom,0.6;skewx,-0.2);
 			CurrentSongChangedMessageCommand=function(self)
 				self:settext("YEAR:");
@@ -193,6 +214,7 @@ return Def.ActorFrame{
 			end;
 		};
 		LoadFont("monsterrat/_montserrat light 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;uppercase,true;x,_screen.cx-76;y,_screen.cy+40.5);
 			OnCommand=cmd(playcommand,"YearTag");
 			CurrentSongChangedMessageCommand=cmd(playcommand,"YearTag");
@@ -209,6 +231,7 @@ return Def.ActorFrame{
 		
 		--BPM DISPLAY
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;x,_screen.cx-115;y,_screen.cy+55.75;zoom,0.6;skewx,-0.2);
 			CurrentSongChangedMessageCommand=function(self)
 				self:settext("BPM:");
@@ -217,6 +240,7 @@ return Def.ActorFrame{
 		};
 		
 		LoadFont("monsterrat/_montserrat light 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;uppercase,true;x,_screen.cx-83;y,_screen.cy+55.5;zoom,0.22;skewx,-0.2);
 			CurrentSongChangedMessageCommand=function(self)
 
@@ -248,7 +272,8 @@ return Def.ActorFrame{
 		
 		--HEART
 		LoadActor(THEME:GetPathB("","ProfileBanner/heart_foreground.png"))..{
-		InitCommand=cmd(x,_screen.cx-105;y,_screen.cy+85;zoom,0.6;);
+		Condition=not RIO_CAROUSEL;
+			InitCommand=cmd(x,_screen.cx-105;y,_screen.cy+85;zoom,0.6;);
 		OnCommand=cmd(playcommand,"Refresh";);
 		CurrentSongChangedMessageCommand=cmd(finishtweening;diffusealpha,0;sleep,0.01;queuecommand,"Refresh";);
 		RefreshCommand=function(self)
@@ -257,6 +282,7 @@ return Def.ActorFrame{
 		};
 		
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,left;x,_screen.cx-95;y,_screen.cy+74;zoom,0.3;);
 			CurrentSongChangedMessageCommand=function(self)
 				self:settext("X"..GetNumHeartsForSong());
@@ -266,6 +292,7 @@ return Def.ActorFrame{
 		
 		--SONG COUNTER
 		LoadFont("monsterrat/_montserrat light 60px")..{
+			Condition=not RIO_CAROUSEL;
 			InitCommand=cmd(horizalign,right;uppercase,true;x,_screen.cx+190;y,_screen.cy+75;zoom,0.8;skewx,-0.2);
 			CurrentSongChangedMessageCommand=function(self,params)
 				local song = GAMESTATE:GetCurrentSong();
@@ -289,6 +316,69 @@ return Def.ActorFrame{
 		};
 		
 		
+		--CAROUSEL: frame around the square and a slim info band under it
+		Def.ActorFrame{
+			Condition=RIO_CAROUSEL;
+			InitCommand=function(self) self:xy(_screen.cx, RioCarouselCenterY()) end;
+			-- Thin neon frame on top of the centre jacket/video.
+			Def.ActorFrame{
+				InitCommand=function(self)
+					local h = RIO_CAROUSEL_SQUARE / 2 + 2
+					local c = color("#FF2E93")
+					local t = 3
+					self:GetChild("T"):zoomto(h*2+t, t):y(-h):diffuse(c)
+					self:GetChild("B"):zoomto(h*2+t, t):y(h):diffuse(c)
+					self:GetChild("L"):zoomto(t, h*2+t):x(-h):diffuse(c)
+					self:GetChild("R"):zoomto(t, h*2+t):x(h):diffuse(c)
+				end;
+				Def.Quad{ Name="T" }; Def.Quad{ Name="B" }; Def.Quad{ Name="L" }; Def.Quad{ Name="R" };
+			};
+			-- Info band
+			Def.Quad{
+				InitCommand=function(self)
+					self:y(RIO_CAROUSEL_SQUARE / 2 + 17):zoomto(RIO_CAROUSEL_SQUARE + 6, 30)
+						:diffuse(color("0,0,0,0.65"))
+				end;
+			};
+			LoadFont("monsterrat/_montserrat semi bold 60px")..{
+				InitCommand=function(self)
+					self:y(RIO_CAROUSEL_SQUARE / 2 + 10):zoom(0.2):skewx(-0.2):uppercase(true)
+						:maxwidth((RIO_CAROUSEL_SQUARE - 10) / 0.2)
+				end;
+				CurrentSongChangedMessageCommand=function(self)
+					local song = GAMESTATE:GetCurrentSong()
+					if not song then self:settext(""); return end
+					local year = song:GetOrigin()
+					if year == "" then year = "????" end
+					self:settext("GENRE: "..song:GetGenre().."     YEAR: "..year)
+				end;
+			};
+			LoadFont("monsterrat/_montserrat semi bold 60px")..{
+				InitCommand=function(self)
+					self:y(RIO_CAROUSEL_SQUARE / 2 + 24):zoom(0.2):skewx(-0.2):uppercase(true)
+						:maxwidth((RIO_CAROUSEL_SQUARE - 10) / 0.2)
+				end;
+				CurrentSongChangedMessageCommand=function(self)
+					local song = GAMESTATE:GetCurrentSong()
+					if not song then self:settext(""); return end
+					local bpm
+					if song:IsDisplayBpmRandom() then
+						bpm = "???"
+					else
+						local b = song:GetDisplayBpms()
+						local lo, hi = math.ceil(b[1]), math.ceil(b[2])
+						bpm = (lo == hi) and tostring(hi) or (lo.." - "..hi)
+					end
+					local count = ""
+					local wheel = SCREENMAN:GetTopScreen() and SCREENMAN:GetTopScreen():GetChild('MusicWheel')
+					if wheel and isWheelCustom ~= true then
+						count = string.format("%.3i/%.3i", wheel:GetCurrentIndex()+1, wheel:GetNumItems())
+					end
+					self:settext("BPM: "..bpm.."     HEARTS: X"..GetNumHeartsForSong().."     "..count)
+				end;
+			};
+		};
+
 		--SONG/ARTIST BACKGROUND
 		LoadActor("songartist_name")..{
 			InitCommand=cmd(x,_screen.cx;y,SCREEN_CENTER_Y-170;zoomto,547,46);

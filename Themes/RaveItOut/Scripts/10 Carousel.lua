@@ -18,7 +18,13 @@ RIO_CAROUSEL = true
 
 -- Number of wheel items the engine creates when the carousel is on.
 -- Odd, with enough spare items that no gap shows while scrolling fast.
-RIO_CAROUSEL_ITEMS = 17
+RIO_CAROUSEL_ITEMS = 19
+
+-- The centre is a square jacket (screen pixels). The preview video plays in
+-- the same square on top of it (ScreenSelectMusic overlay/songPreview.lua);
+-- a song without a video just shows its jacket.
+RIO_CAROUSEL_SQUARE = 210
+function RioCarouselCenterY() return SCREEN_CENTER_Y - 45 end
 
 -- All sizes are in wheel units. ScreenSelectMusic zooms the wheel by 0.8
 -- (and gives it fov 90, so rotated jackets get real perspective).
@@ -29,18 +35,17 @@ RIO_CAROUSEL_ITEMS = 17
 -- so the inner jackets cover the outer ones on both sides.
 local WHEEL_ZOOM   = 0.8
 local JACKET       = 204               -- jacket size in MusicWheelItem Song NormalPart
-local PREVIEW_HALF = 206 / WHEEL_ZOOM  -- the preview frame is 400 px wide, plus a small margin
-local SIDE_ZOOM    = 0.74              -- side jackets (centre is 1.33)
+local SQUARE_HALF  = (RIO_CAROUSEL_SQUARE / 2 + 4) / WHEEL_ZOOM  -- centre square plus its frame
+local SIDE_ZOOM    = 0.74              -- side jackets
 local ANGLE        = 58                -- degrees the side jackets are turned
-local FIRST        = PREVIEW_HALF + 70 -- centre of the first side jacket
+local FIRST        = SQUARE_HALF + 64  -- centre of the first side jacket
 local STEP         = 58                -- distance between side jackets
 local SHRINK       = 0.025             -- each further jacket is this much smaller
 
 -- x, zoom and angle of slot k (k >= 0, whole numbers), for the right side.
 local function slot(k)
 	if k <= 0 then
-		local z = MUSICWHEEL_SONG_NAMES and 1 or (1 + 1/3)
-		return 0, z, 0
+		return 0, RIO_CAROUSEL_SQUARE / WHEEL_ZOOM / JACKET, 0
 	end
 	return FIRST + STEP * (k - 1), SIDE_ZOOM * (1 - SHRINK * (k - 1)), ANGLE
 end
@@ -87,6 +92,8 @@ function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
 
 	self:visible(alpha > 0)
 	self:x(x)
+	-- The wheel sits at SCREEN_CENTER_Y-30; line the jackets up with the square.
+	self:y((RioCarouselCenterY() - (SCREEN_CENTER_Y - 30)) / WHEEL_ZOOM)
 	self:zoom(z)
 	self:rotationy(r)
 	self:diffusealpha(alpha)

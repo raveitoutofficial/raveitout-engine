@@ -432,6 +432,10 @@ RString RageDisplay_Metal::Init( const VideoModeParams &p, bool bAllowUnaccelera
 			sd.minFilter = sd.magFilter = lin ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
 			sd.mipFilter = mips ? (lin ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest) : MTLSamplerMipFilterNotMipmapped;
 			sd.sAddressMode = sd.tAddressMode = wrap ? MTLSamplerAddressModeRepeat : MTLSamplerAddressModeClampToEdge;
+			// Mipmapped images (e.g. wheel jackets) get anisotropic filtering so
+			// they stay sharp and don't shimmer when turned at an angle.
+			if( lin && mips )
+				sd.maxAnisotropy = 8;
 			m->samplers[lin][wrap][mips] = [m->device newSamplerStateWithDescriptor:sd];
 		}
 
