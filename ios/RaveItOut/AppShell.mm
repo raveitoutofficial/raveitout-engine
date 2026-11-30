@@ -197,19 +197,25 @@ static UIColor *PanelColor( int i )
 	CGFloat strip = H - self.stripTop;
 	if( strip < H * 0.18 )
 		strip = H * 0.26;
+	// Keep the pads off the bottom edge: a finger sliding up from there is
+	// the system's Home swipe, which steals the touch (stutters, missed steps,
+	// even going Home). The pads end above the home-indicator zone.
+	const CGFloat lift = MAX( 30.0, self.safeAreaInsets.bottom + 12 );
+	const CGFloat Hb = H - lift + gap;	// where the pads' bottom gap ends
+	strip -= lift - gap;
 	// Portrait leaves a tall strip: keep row panels at most 1.6x as tall as
 	// wide, sitting at the bottom where the hands are.
 	auto row = [&]( int first, CGFloat x0, CGFloat x1 ) {
 		CGFloat w = (x1 - x0 - gap * 4) / 5, h = MIN( strip, w * 1.6 + gap );
 		for( int i = 0; i < 5; ++i )
-			self->_rects[first + i] = CGRectMake( x0 + i * (w + gap), H - h, w, h - gap );
+			self->_rects[first + i] = CGRectMake( x0 + i * (w + gap), Hb - h, w, h - gap );
 	};
 	// Like the real pad (about 877 mm square): the corner arrows are tall
 	// rectangles, 277 x 337 mm; the center is a smaller 277 mm square. The
 	// corners run past the center's top and bottom; small plates fill the
 	// gaps between the side arrows. Proportions from a full-size replica.
 	auto pad = [&]( int first, CGFloat x0, CGFloat size ) {
-		CGFloat y0 = H - gap - size;
+		CGFloat y0 = Hb - gap - size;
 		CGFloat u = (size - gap * 2) / 833;	// one column: 337 + 159 + 337 mm
 		CGFloat cw = (size - gap * 2) / 3;	// column width (277 mm)
 		CGFloat ch = 337 * u, cs = 277 * u;	// corner height, center size

@@ -111,7 +111,7 @@ t[#t+1] = Def.ActorFrame {
 	--TIME
 	LoadFont("monsterrat/_montserrat light 60px")..{
 		Text="TIME";
-		InitCommand=cmd(x,RIO_CAROUSEL and SCREEN_CENTER_X-14 or SCREEN_CENTER_X-25;y,RIO_CAROUSEL and SCREEN_BOTTOM-78 or SCREEN_BOTTOM-92;zoom,RIO_CAROUSEL and 0.33 or 0.6;skewx,-0.2);
+		InitCommand=cmd(x,RIO_CAROUSEL and SCREEN_CENTER_X-14 or SCREEN_CENTER_X-25;y,RIO_CAROUSEL and SCREEN_BOTTOM-75 or SCREEN_BOTTOM-92;zoom,RIO_CAROUSEL and 0.33 or 0.6;skewx,-0.2);
 	};
 
 	
@@ -265,13 +265,13 @@ else
 	--CAROUSEL: soft full-width bar behind the level bubbles, centred on them
 	if RIO_CAROUSEL then
 		t[#t+1] = Def.Quad{
-			InitCommand=cmd(x,_screen.cx;y,_screen.cy+128;zoomto,SCREEN_WIDTH,36;diffuse,color("0,0,0,0.59");fadeleft,0.18;faderight,0.18);
+			InitCommand=cmd(x,_screen.cx;y,_screen.cy+129.5;zoomto,SCREEN_WIDTH,44;diffuse,color("0,0,0,0.59");fadeleft,0.18;faderight,0.18);
 		};
 	end;
 	--Difficulty List Orbs Shadows
 	for i=1,12 do
 		t[#t+1] = LoadActor("DifficultyList/background_orb") .. {
-			InitCommand=cmd(diffusealpha,0.85;zoom,0.375;x,_screen.cx-245+i*35;y,RIO_CAROUSEL and _screen.cy+128 or _screen.cy+107;horizalign,left);
+			InitCommand=cmd(diffusealpha,0.85;zoom,0.375;x,_screen.cx-245+i*35;y,RIO_CAROUSEL and _screen.cy+129.5 or _screen.cy+107;horizalign,left);
 		};
 	end;
 	--Difficulty List Orbs
@@ -285,7 +285,7 @@ else
 					self:rotationz(270);
 					self:linear(0.1);
 					self:x(_screen.cx-187);
-					self:y(RIO_CAROUSEL and _screen.cy+126 or _screen.cy+105);
+					self:y(RIO_CAROUSEL and _screen.cy+127.5 or _screen.cy+105);
 					self:zoom(0.7);
 				end;
 			end;
