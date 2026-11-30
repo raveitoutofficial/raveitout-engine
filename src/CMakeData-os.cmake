@@ -28,6 +28,18 @@ if(APPLE)
   source_group("OS Specific\\\\Darwin" FILES ${SMDATA_OS_DARWIN_SRC} ${SMDATA_OS_DARWIN_HPP})
 
   
+  if(SM_IOS)
+    # iOS: no IOKit HID devices, and the app shell provides main().
+    list(REMOVE_ITEM SMDATA_OS_DARWIN_SRC
+      "archutils/Darwin/HIDDevice.cpp"
+      "archutils/Darwin/JoystickDevice.cpp"
+      "archutils/Darwin/KeyboardDevice.cpp"
+      "archutils/Darwin/MouseDevice.cpp"
+      "archutils/Darwin/PumpDevice.cpp"
+      "archutils/Darwin/SMMain.mm"
+    )
+    list(APPEND SMDATA_OS_DARWIN_SRC "archutils/Darwin/ios-usb/usb_stub_ios.c")
+  endif()
   list(APPEND SMDATA_OS_SRC
     ${SMDATA_OS_DARWIN_SRC}
   )

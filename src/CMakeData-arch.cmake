@@ -570,6 +570,25 @@ endif(NOT APPLE)
 
 source_group("Arch Specific\\\\Arch Hooks" FILES ${SMDATA_ARCH_HOOKS_SRC} ${SMDATA_ARCH_HOOKS_HPP})
 
+if(SM_IOS)
+  # iPad/iPhone (ios-port branch): swap the AppKit/IOKit drivers for iOS ones.
+  list(REMOVE_ITEM SMDATA_ARCH_COM_SRC "arch/COM/impl/list_ports/list_ports_osx.cc")
+  list(APPEND SMDATA_ARCH_COM_SRC "arch/COM/impl/list_ports/list_ports_ios.cc")
+  list(REMOVE_ITEM SMDATA_ARCH_SOUND_SRC "arch/Sound/RageSoundDriver_AU.cpp")
+  list(REMOVE_ITEM SMDATA_ARCH_MEMORY_SRC "arch/MemoryCard/MemoryCardDriverThreaded_MacOSX.cpp")
+  list(REMOVE_ITEM SMDATA_ARCH_LOWLEVEL_SRC "arch/LowLevelWindow/LowLevelWindow_MacOSX.mm")
+  list(APPEND SMDATA_ARCH_LOWLEVEL_SRC "arch/LowLevelWindow/LowLevelWindow_iOS.mm")
+  list(REMOVE_ITEM SMDATA_ARCH_LOADING_SRC "arch/LoadingWindow/LoadingWindow_MacOSX.mm")
+  list(REMOVE_ITEM SMDATA_ARCH_INPUT_SRC
+    "arch/InputHandler/InputHandler_MacOSX_HID.cpp"
+    "arch/InputHandler/InputHandler_PIUIO_Libusb.cpp"
+  )
+  list(APPEND SMDATA_ARCH_INPUT_SRC "arch/InputHandler/InputHandler_iOS.mm")
+  list(REMOVE_ITEM SMDATA_ARCH_DIALOG_SRC "arch/Dialog/DialogDriver_MacOSX.cpp")
+  list(REMOVE_ITEM SMDATA_ARCH_HOOKS_SRC "arch/ArchHooks/ArchHooks_MacOSX.mm")
+  list(APPEND SMDATA_ARCH_HOOKS_SRC "arch/ArchHooks/ArchHooks_iOS.mm")
+endif()
+
 list(APPEND SMDATA_ALL_ARCH_SRC
   ${SMDATA_ARCH_SRC}
   ${SMDATA_ARCH_DIALOG_SRC}

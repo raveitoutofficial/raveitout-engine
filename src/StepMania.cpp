@@ -32,7 +32,7 @@
 #include "CommandLineActions.h"
 #include "arch/CardReader/CardReader.h"
 
-#if !defined(SUPPORT_OPENGL) && !defined(SUPPORT_D3D)
+#if !defined(SUPPORT_OPENGL) && !defined(SUPPORT_D3D) && !defined(RIO_IOS)
 #define SUPPORT_OPENGL
 #endif
 
@@ -715,6 +715,10 @@ bool CheckVideoDefaultSettings()
 				defaults.sVideoRenderers.c_str(), PREFSMAN->m_sVideoRenderers.Get().c_str() );
 	}
 
+#if defined(RIO_IOS)
+	// iPad/iPhone: Metal is the only renderer there is.
+	PREFSMAN->m_sVideoRenderers.Set( "metal" );
+#endif
 	LOG->Info( "Video renderers: '%s'", PREFSMAN->m_sVideoRenderers.Get().c_str() );
 	return bSetDefaultVideoParams;
 }

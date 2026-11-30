@@ -2,7 +2,9 @@
 #include "Crash.h"
 #include "ProductInfo.h"
 #include "arch/ArchHooks/ArchHooks.h"
+#if !defined(RIO_IOS)
 #include <CoreServices/CoreServices.h>
+#endif
 #include <os/log.h>
 #include <sys/types.h>
 #if defined(HAVE_UNISTD_H)
@@ -10,6 +12,18 @@
 #endif
 #include <sys/sysctl.h>
 
+#if defined(RIO_IOS)
+/* iOS: no crash handler process or alert; logs go to Documents/Logs. */
+#include "archutils/Darwin/iOSBridge.h"
+RString CrashHandler::GetLogsDirectory()
+{
+	return RString( RIO_iOS_GetDocumentsDir() ) + "/Logs";
+}
+
+void CrashHandler::InformUserOfCrash( const RString& )
+{
+}
+#else
 RString CrashHandler::GetLogsDirectory()
 {
 	FSRef fs;
@@ -66,6 +80,7 @@ void CrashHandler::InformUserOfCrash( const RString& sPath )
 	CFRelease( sDefault );
 	CFRelease( sAlternate );
 }
+#endif // RIO_IOS
 
 /* IMPORTANT: Because the definition of the kinfo_proc structure (in <sys/sysctl.h>)
  * is conditionalized by __APPLE_API_UNSTABLE, you should restrict use of the [below]

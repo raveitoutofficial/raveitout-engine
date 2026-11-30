@@ -13,6 +13,14 @@
 #define DEFAULT_SOUND_DRIVER_LIST "WaveOut,DirectSound-sw,WDMKS,Null"
 
 
+#elif defined(RIO_IOS)
+// iPad/iPhone (ios-port branch): touch panels, Metal only, no videos yet.
+#include "ArchHooks/ArchHooks_iOS.h"
+#include "LowLevelWindow/LowLevelWindow_iOS.h"
+#define DEFAULT_INPUT_DRIVER_LIST "iOS"
+#define DEFAULT_MOVIE_DRIVER_LIST "Null"
+#define DEFAULT_SOUND_DRIVER_LIST "Null"
+
 #elif defined(MACOSX)
 #include "ArchHooks/ArchHooks_MacOSX.h"
 #include "LoadingWindow/LoadingWindow_MacOSX.h"

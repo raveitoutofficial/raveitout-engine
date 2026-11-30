@@ -201,3 +201,7 @@ src/NotesLoaderSecret.h
 src/NotesWriterSecret.cpp
 src/NotesWriterSecret.h
 UserPrefs/*
+
+# iPad build outputs (game data, Xcode derived data)
+/ios/build/
+/Build/ios/

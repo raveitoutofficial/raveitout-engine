@@ -75,7 +75,10 @@ configure_file("${SM_XCODE_DIR}/Info.plist.in.xml" "${SM_XCODE_DIR}/Info.StepMan
 configure_file("${SM_XCODE_DIR}/plistHelper.in.hpp" "${SM_XCODE_DIR}/plistHelper.hpp")
 
 # TODO: Make this actually be data and not an executable.
-if(APPLE)
+if(SM_IOS)
+  # iOS: a static library; the app shell in ios/RaveItOut provides main().
+  add_library("${SM_EXE_NAME}" STATIC ${SMDATA_ALL_FILES_SRC} ${SMDATA_ALL_FILES_HPP})
+elseif(APPLE)
   set(MACOSX_BUNDLE_BUNDLE_NAME ${SM_EXE_NAME})
   add_executable("${SM_EXE_NAME}" MACOSX_BUNDLE ${SMDATA_ALL_FILES_SRC} ${SMDATA_ALL_FILES_HPP})
   set_target_properties("${SM_EXE_NAME}" PROPERTIES
@@ -245,6 +248,7 @@ elseif(APPLE)
   endif()
   set(SM_DMG_RELEASE_NAME "${SM_NAME_VERSION}-mac.dmg")
 
+  if(NOT SM_IOS)
   add_custom_target(dmg
     COMMAND
       pushd ${SM_ROOT_DIR}\;
@@ -284,6 +288,7 @@ elseif(APPLE)
     COMMAND ${CMAKE_COMMAND} -E copy "${SM_XCODE_DIR}/smicon.icns" "$<TARGET_FILE_DIR:StepMania>/../Resources/"
     COMMAND ${CMAKE_COMMAND} -E copy "${SM_XCODE_DIR}/Hardware.plist" "$<TARGET_FILE_DIR:StepMania>/../Resources/"
   )
+  endif() # NOT SM_IOS
 else() # Linux
   set_target_properties("${SM_EXE_NAME}" PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${SM_ROOT_DIR}"
@@ -436,6 +441,11 @@ if (WIN32)
   set_target_properties("${SM_EXE_NAME}" PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
   set_target_properties("${SM_EXE_NAME}" PROPERTIES LINK_FLAGS_MINSIZEREL "/SUBSYSTEM:WINDOWS")
 
+elseif(SM_IOS)
+  # Static library: only the bundled libraries (so they build first). The Xcode
+  # app links them and the system frameworks.
+  list(REMOVE_ITEM SMDATA_LINK_LIB "glew")
+  list(APPEND SMDATA_LINK_LIB "ogg" "vorbisfile" "vorbis")
 elseif(APPLE)
   # The following were removed from SMDATA_LINK_LIB to "match" StepMania's pbxproj.
 #    ${MAC_FRAME_APPKIT}
@@ -692,6 +702,11 @@ else()
   list(APPEND SM_INCLUDE_DIRS
     "${SM_EXTERN_DIR}/libpng/include"
   )
+endif()
+
+if(SM_IOS)
+  # libusb-compat header for the no-USB stand-ins (archutils/Darwin/ios-usb).
+  list(INSERT SM_INCLUDE_DIRS 0 "${CMAKE_CURRENT_SOURCE_DIR}/archutils/Darwin/ios-usb")
 endif()
 
 target_include_directories("${SM_EXE_NAME}" PUBLIC ${SM_INCLUDE_DIRS})

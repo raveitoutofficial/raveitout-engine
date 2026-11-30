@@ -8,6 +8,9 @@
 #include <errno.h>
 #include <locale.h>
 #include <stdlib.h>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <string.h>
 #include <time.h>
 
@@ -36,7 +39,13 @@ static int os_pushresult (lua_State *L, int i, const char *filename) {
 
 
 static int os_execute (lua_State *L) {
+#if defined(__APPLE__) && TARGET_OS_IOS
+  /* iOS has no shell: report failure (Rave It Out ios-port). */
+  (void) luaL_optstring(L, 1, NULL);
+  lua_pushinteger(L, -1);
+#else
   lua_pushinteger(L, system(luaL_optstring(L, 1, NULL)));
+#endif
   return 1;
 }
 

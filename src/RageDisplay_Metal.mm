@@ -9,7 +9,13 @@
 #import "RageUtil.h"
 #import "PrefsManager.h"
 #import "DisplaySpec.h"
+#if defined(RIO_IOS)
+#import "arch/LowLevelWindow/LowLevelWindow_iOS.h"
+typedef LowLevelWindow_iOS MetalWindow;
+#else
 #import "arch/LowLevelWindow/LowLevelWindow_MacOSX.h"
+typedef LowLevelWindow_MacOSX MetalWindow;
+#endif
 
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -219,7 +225,7 @@ static RageDisplay_Metal *g_pMetal = NULL;
 
 struct RageDisplay_Metal::Impl
 {
-	LowLevelWindow_MacOSX *pWind = NULL;
+	MetalWindow *pWind = NULL;
 	id<MTLDevice> device = nil;
 	id<MTLCommandQueue> queue = nil;
 	id<MTLLibrary> library = nil;
@@ -441,7 +447,7 @@ RString RageDisplay_Metal::Init( const VideoModeParams &p, bool bAllowUnaccelera
 		m->inFlight = dispatch_semaphore_create( FRAMES_IN_FLIGHT );
 		m->pendingRelease = [[NSMutableArray alloc] init];
 
-		m->pWind = new LowLevelWindow_MacOSX( true );
+		m->pWind = new MetalWindow( true );
 	}
 
 	bool bIgnore = false;

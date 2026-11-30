@@ -24,7 +24,15 @@ else()
   set(LINUX FALSE)
 endif()
 
-if (CMAKE_SYSTEM_NAME MATCHES "Darwin")
+# iPad/iPhone (ios-port branch): the engine builds as a static library that the
+# Xcode app in ios/RaveItOut links. MACOSX stays on for the shared Darwin code.
+if (CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(SM_IOS TRUE)
+else()
+  set(SM_IOS FALSE)
+endif()
+
+if (CMAKE_SYSTEM_NAME MATCHES "Darwin" OR SM_IOS)
   set(MACOSX TRUE)
   set(SM_CPP_STANDARD "gnu++14")
 else()
@@ -81,6 +89,12 @@ check_include_files(sys/wait.h HAVE_SYS_WAIT_H)
 check_include_files(endian.h HAVE_ENDIAN_H)
 check_include_files(sys/endian.h HAVE_SYS_ENDIAN_H)
 check_include_files(machine/endian.h HAVE_MACHINE_ENDIAN_H)
+if(SM_IOS)
+  # The iOS SDK's <endian.h> pulls in MacTypes.h, whose 'Style' typedef clashes
+  # with the game's Style class. <machine/endian.h> is enough (as on macOS).
+  unset(HAVE_ENDIAN_H CACHE)
+  set(HAVE_ENDIAN_H FALSE)
+endif()
 
 if (HAVE_STDLIB_H AND HAVE_STDARG_H AND HAVE_STRING_H AND HAVE_FLOAT_H)
   set(STDC_HEADERS 1)
@@ -290,6 +304,12 @@ if(WIN32)
     )
     get_filename_component(LIB_AVUTIL ${LIB_AVUTIL} NAME)
   endif()
+elseif(SM_IOS)
+  # No videos yet (FFmpeg for iOS comes later), no crash handler, no libusb.
+  set(HAS_FFMPEG FALSE)
+  set(SYSTEM_PCRE_FOUND FALSE)
+  set(WITH_CRASH_HANDLER FALSE)
+  set(CMAKE_OSX_ARCHITECTURES "arm64")
 elseif(MACOSX)
 
   if (WITH_FFMPEG)

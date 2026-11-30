@@ -10,7 +10,16 @@ extern "C" int sm_main( int argc, char *argv[] );
 #define HAVE_DECL_SIGUSR1 1
 
 #define __STDC_FORMAT_MACROS
+
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+/* iPad/iPhone build (ios-port branch). MACOSX stays defined for the shared
+ * Darwin code (pthreads, CoreFoundation, byte swaps); RIO_IOS switches off
+ * the AppKit-only parts (window, HID input, crash handler, OpenGL). */
+#define RIO_IOS
+#else
 #define CRASH_HANDLER
+#endif
 
 #define GL_GET_ERROR_IS_SLOW
 // CGFlushDrawable() performs a glFlush() and the docs say not to call glFlush()

@@ -114,6 +114,11 @@ elseif(LINUX)
   endif()
 endif()
 
+if(SM_IOS)
+  # No OpenGL on iOS; Metal is the only renderer.
+  list(REMOVE_ITEM SMDATA_RAGE_GRAPHICS_SRC "RageDisplay_OGL.cpp" "RageDisplay_OGL_Helpers.cpp")
+endif()
+
 source_group("Rage\\\\Graphics" FILES ${SMDATA_RAGE_GRAPHICS_SRC} ${SMDATA_RAGE_GRAPHICS_HPP})
 
 list(APPEND SMDATA_RAGE_FILE_SRC

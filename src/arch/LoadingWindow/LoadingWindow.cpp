@@ -8,7 +8,7 @@ LoadingWindow *LoadingWindow::Create()
 {
 	if( !PREFSMAN->m_bShowLoadingWindow )
 		return new LoadingWindow_Null;
-#if defined(UNIX) && !defined(HAVE_GTK)
+#if (defined(UNIX) && !defined(HAVE_GTK)) || defined(RIO_IOS)
 	return new LoadingWindow_Null;
 #endif
 	// Don't load NULL by default.
