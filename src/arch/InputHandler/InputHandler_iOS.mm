@@ -69,10 +69,15 @@ void InputHandler_iOS::Update()
 	}
 	// Menu gestures press a JOINED player's buttons: with only Player 2 in, a
 	// swipe or tap must not press Player 1's Center and join Player 1 by
-	// accident. The release uses the same side as its press.
-	static int s_iMenuSide[5] = { 0, 0, 0, 0, 0 };
+	// accident.
+	// Direction: on the song wheel the jackets follow the finger (drag right =
+	// previous, like scrolling a carousel). On other menus (game mode, options)
+	// the highlight follows the finger instead (drag right = move right).
+	// The release always uses the same panel as its press.
+	static int s_iMenuPanel[5] = { 0, 1, 2, 3, 4 };
 	Screen *pTop = SCREENMAN ? SCREENMAN->GetTopScreen() : NULL;
 	const bool bGameplay = pTop != NULL && pTop->GetScreenType() == gameplay;
+	const bool bWheel = pTop != NULL && pTop->GetName().find( "SelectMusic" ) != RString::npos;
 	for( size_t i = 0; i < events.size(); ++i )
 	{
 		PanelEvent ev = events[i];
@@ -82,11 +87,14 @@ void InputHandler_iOS::Update()
 		{
 			if( ev.bDown )
 			{
+				int p = ev.iPanel;
+				if( !bWheel && (p == 0 || p == 4) )
+					p = 4 - p;	// highlight follows the finger
 				const bool bP2Only = GAMESTATE != NULL &&
 					!GAMESTATE->m_bSideIsJoined[PLAYER_1] && GAMESTATE->m_bSideIsJoined[PLAYER_2];
-				s_iMenuSide[ev.iPanel] = bP2Only ? 5 : 0;
+				s_iMenuPanel[ev.iPanel] = p + (bP2Only ? 5 : 0);
 			}
-			ev.iPanel += s_iMenuSide[ev.iPanel];
+			ev.iPanel = s_iMenuPanel[ev.iPanel];
 		}
 		const int64_t us = int64_t( ev.fTimestamp * 1000000.0 );
 		RageTimer when( int(us / 1000000), int(us % 1000000) );
