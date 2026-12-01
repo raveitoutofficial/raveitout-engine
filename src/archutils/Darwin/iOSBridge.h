@@ -41,6 +41,11 @@ void RIO_iOS_MenuEvent( int iPanel, int bDown, double fTimestamp );
 enum { RIO_iOS_KeyBackP1 = 10, RIO_iOS_KeyBackP2, RIO_iOS_KeyOperator, RIO_iOS_NumKeys };
 void RIO_iOS_KeyEvent( int iKey, int bDown, double fTimestamp );
 
+/* A key on a hardware keyboard (Magic Keyboard, Bluetooth, USB): iHIDUsage is
+ * the USB HID usage (GCKeyCode / UIKeyboardHIDUsage). The engine turns it into
+ * its own KEY_*, so the whole keyboard works (the editor needs most of it). */
+void RIO_iOS_RawKeyEvent( int iHIDUsage, int bDown, double fTimestamp );
+
 /* Called by the engine once a frame before presenting. Blocks while the app is
  * not active (home screen, app switcher, Control Center): iOS doesn't allow GPU
  * work in the background. Returns 1 if it waited. Implemented in the shell. */

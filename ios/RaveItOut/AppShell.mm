@@ -9,13 +9,19 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
+#import <GameController/GameController.h>
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <set>
 #include <vector>
 #include "iOSBridge.h"
+
+@class GCKeyboard;
+static void WatchKeyboard( GCKeyboard *kb );
+static void ReleaseHeldKeys();
 
 extern "C" int sm_main( int argc, char *argv[] );
 
@@ -664,6 +670,15 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	[nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil
 		usingBlock:^(NSNotification *) { s_rateLink.paused = NO; }];
 
+	if( GCKeyboard.coalescedKeyboard )
+		WatchKeyboard( GCKeyboard.coalescedKeyboard );
+	[nc addObserverForName:GCKeyboardDidConnectNotification object:nil queue:NSOperationQueue.mainQueue
+		usingBlock:^(NSNotification *n) { RIO_iOS_Log( "keyboard connected" ); WatchKeyboard( (GCKeyboard *) n.object ); }];
+	[nc addObserverForName:GCKeyboardDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue
+		usingBlock:^(NSNotification *) { RIO_iOS_Log( "keyboard disconnected" ); ReleaseHeldKeys(); }];
+	[nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue
+		usingBlock:^(NSNotification *) { ReleaseHeldKeys(); }];
+
 	NSThread *game = [[NSThread alloc] initWithBlock:^{
 		static char arg0[] = "StepMania";
 		char *argv[] = { arg0, NULL };
@@ -678,6 +693,33 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 }
 
 - (void)rateTick:(CADisplayLink *)link {}	// only there to ask for the full refresh rate
+
+// Hardware keyboards (Magic Keyboard, Bluetooth, USB). The GameController
+// framework reports every key down and up, modifiers on their own included,
+// which the editor needs (Shift/Ctrl/Alt held with other keys). The engine
+// turns the HID usage into its own keys. Keys still held when the app goes
+// to the background are released, so none stay stuck.
+static std::set<int> g_HeldKeys;	// main thread only
+
+static void WatchKeyboard( GCKeyboard *kb )
+{
+	kb.keyboardInput.keyChangedHandler = ^( GCKeyboardInput *input, GCControllerButtonInput *button, GCKeyCode code, BOOL pressed ) {
+		const int usage = (int) code;
+		if( pressed )
+			g_HeldKeys.insert( usage );
+		else
+			g_HeldKeys.erase( usage );
+		RIO_iOS_RawKeyEvent( usage, pressed ? 1 : 0, NSProcessInfo.processInfo.systemUptime );
+	};
+}
+
+static void ReleaseHeldKeys()
+{
+	const double now = NSProcessInfo.processInfo.systemUptime;
+	for( int usage : g_HeldKeys )
+		RIO_iOS_RawKeyEvent( usage, 0, now );
+	g_HeldKeys.clear();
+}
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
