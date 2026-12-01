@@ -41,10 +41,10 @@ local numWheelItems = RIO_CAROUSEL and RIO_CAROUSEL_ITEMS or 15 -- carousel: as 
 --==========================
 -- Carousel motion (like the song wheel). The list itself moves a whole step
 -- per press; pickerLag is how far the picture still trails behind it, in
--- items. Every frame the lag shrinks toward 0 (one item per
--- RIO_CAROUSEL_SWITCH, faster when far behind, like the engine's wheel) and
--- every jacket is placed at its step plus the lag, so quick presses and
--- swipes glide instead of restarting a slide each step.
+-- items. Every frame the lag shrinks toward 0 with the engine wheel's own
+-- ease-out (WheelBase::Update: speed = 0.2 + lag / SwitchSeconds, fast when
+-- far behind, slowing smoothly as it arrives), and every jacket is placed at
+-- its step plus the lag, so swipes and flicks glide and settle like songs.
 --==========================
 local pickerLag = 0
 local function placePickerItem(item)
@@ -59,11 +59,11 @@ local function placePickerItem(item)
 	c:visible(true):x(x):zoom(z):rotationy(r):diffusealpha(alpha):z(-math.abs(o))
 end
 local function pickerStep(dir)	-- the list moved one item (+1 = next)
-	pickerLag = math.max(-3, math.min(3, pickerLag + dir))
+	pickerLag = math.max(-4, math.min(4, pickerLag + dir))
 end
 local function pickerUpdate(self, dt)
 	if pickerLag == 0 then return end
-	local speed = dt / RIO_CAROUSEL_SWITCH * math.max(1, math.abs(pickerLag))
+	local speed = (0.2 + math.abs(pickerLag) / RIO_CAROUSEL_SWITCH) * dt
 	if math.abs(pickerLag) <= speed then
 		pickerLag = 0
 	elseif pickerLag > 0 then
