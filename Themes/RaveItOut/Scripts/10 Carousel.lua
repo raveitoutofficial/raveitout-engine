@@ -27,6 +27,9 @@ RIO_CAROUSEL_SQUARE = 200
 -- Room kept clear above and below the square for its glow: the title bar
 -- ends this far above the square and the info band starts this far below.
 RIO_CAROUSEL_GAP = 17.5
+-- Seconds per step when the carousel moves (the song wheel's SwitchSeconds
+-- in metrics.ini, and the group select).
+RIO_CAROUSEL_SWITCH = 0.10
 function RioCarouselCenterY() return SCREEN_CENTER_Y - 42.5 end
 
 -- All sizes are in wheel units. ScreenSelectMusic zooms the wheel by 0.8
@@ -67,16 +70,15 @@ local function slots()
 	return cache
 end
 
-function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
+-- Where a jacket sits for a (fractional) offset from the centre, in wheel
+-- units: x, zoom (of a JACKET-sized jacket), rotationy, alpha. nil = hidden.
+local function place(offsetFromCenter)
 	local s = slots()
 	local a = math.abs(offsetFromCenter)
 	local k = math.floor(a)
 	local f = a - k
 	local s0, s1 = s[k], s[k + 1]
-	if not s0 then
-		self:visible(false)
-		return
-	end
+	if not s0 then return nil end
 	s1 = s1 or s0
 	local x = s0.x + (s1.x - s0.x) * f
 	local z = s0.z + (s1.z - s0.z) * f
@@ -92,7 +94,15 @@ function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
 	elseif inner > edge - 60 then
 		alpha = (edge - inner) / 60
 	end
+	return x, z, r, alpha
+end
 
+function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
+	local x, z, r, alpha = place(offsetFromCenter)
+	if not x then
+		self:visible(false)
+		return
+	end
 	self:visible(alpha > 0)
 	self:x(x)
 	-- The wheel sits at SCREEN_CENTER_Y-30; line the jackets up with the square.
@@ -100,6 +110,16 @@ function RioCarousel(self, offsetFromCenter, itemIndex, numItems)
 	self:zoom(z)
 	self:rotationy(r)
 	self:diffusealpha(alpha)
+end
+
+-- The same layout in screen units, for other carousels that look like the
+-- song wheel (the group select): x from the screen centre, zoom of a
+-- RIO_CAROUSEL_JACKET-sized jacket, rotationy, alpha. nil = hidden.
+RIO_CAROUSEL_JACKET = JACKET
+function RioCarouselScreenSlot(offsetFromCenter)
+	local x, z, r, alpha = place(offsetFromCenter)
+	if not x then return nil end
+	return x * WHEEL_ZOOM, z * WHEEL_ZOOM, r, alpha
 end
 
 -- The wheel transform used by metrics.ini.

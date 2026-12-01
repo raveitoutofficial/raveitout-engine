@@ -77,6 +77,25 @@ local item_mt= {
 	-- set to false.
 	transform= function(self, item_index, num_items, is_focus)
 		local offsetFromCenter = item_index-math.floor(numWheelItems/2)
+		if RIO_CAROUSEL then
+			-- Same layout and speed as the song wheel (Scripts/10 Carousel.lua):
+			-- angled jackets packed on both sides, the inner ones in front,
+			-- a short slide per step. An item that wraps around from one end
+			-- to the other jumps instead of flying across the screen.
+			local c = self.container
+			local x, z, r, alpha = RioCarouselScreenSlot(offsetFromCenter)
+			local jump = self.lastOffset == nil or math.abs(offsetFromCenter - self.lastOffset) > 1
+			self.lastOffset = offsetFromCenter
+			c:stoptweening()
+			if not x then
+				c:visible(false)
+				return
+			end
+			if not jump then c:linear(RIO_CAROUSEL_SWITCH) end
+			c:visible(alpha > 0):x(x):zoom(z):rotationy(r):diffusealpha(alpha)
+				:z(-math.abs(offsetFromCenter))
+			return
+		end
 		--PrimeWheel(self.container,offsetFromCenter,item_index,numWheelItems)
 		--self.container:hurrytweening(2);
 		--self.container:finishtweening();
@@ -150,7 +169,7 @@ local item_mt= {
 			-- Square jackets like the song wheel: a song group gets its
 			-- placeholder jacket; anything else (sorts, levels, co-op...) shows
 			-- its RIO art on the square sort jacket.
-			local JACKET = 330
+			local JACKET = RIO_CAROUSEL_JACKET
 			local jacket = (info[1] == WHEELTYPE_NORMAL) and RioGroupJacket(info[2])
 			local b = self.container:GetChild("banner")
 			if jacket then
@@ -484,7 +503,7 @@ local t = Def.ActorFrame{
 		local curItem = scroller:get_actor_item_at_focus_pos();
 		--SCREENMAN:SystemMessage(ListActorChildren(curItem.container));
 		if RIO_CAROUSEL then
-			curItem.container:GetChild("banner"):stoptweening():scaletoclipped(330,330);
+			curItem.container:GetChild("banner"):stoptweening():scaletoclipped(RIO_CAROUSEL_JACKET,RIO_CAROUSEL_JACKET);
 		else
 			curItem.container:GetChild("banner"):stoptweening():scaletofit(-500,-200,500,200);
 		end
@@ -586,7 +605,17 @@ t[#t+1] = Def.Quad{
 };
 
 --Add scroller here
-t[#t+1] = scroller:create_actors("foo", numWheelItems, item_mt, SCREEN_CENTER_X, SCREEN_CENTER_Y);
+if RIO_CAROUSEL then
+	-- Carousel: lined up with the song wheel's centre square, with the same
+	-- perspective (fov 90), drawn back to front by z (inner jackets in front).
+	t[#t+1] = Def.ActorFrame{
+		InitCommand=function(self) self:fov(90) end;
+		OnCommand=function(self) self:GetChild("foo"):SetDrawByZPosition(true) end;
+		scroller:create_actors("foo", numWheelItems, item_mt, SCREEN_CENTER_X, RioCarouselCenterY());
+	};
+else
+	t[#t+1] = scroller:create_actors("foo", numWheelItems, item_mt, SCREEN_CENTER_X, SCREEN_CENTER_Y);
+end
 
 	--Current Group/Playlist
 t[#t+1] = LoadActor("current_group")..{
