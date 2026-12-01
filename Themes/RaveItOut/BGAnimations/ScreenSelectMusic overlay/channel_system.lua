@@ -296,11 +296,32 @@ function genDefaultGroups()
 		--lua.ReportScriptError("The current song should have been set in ScreenSelectPlayMode!");
 	end;
 end;
+-- Index of the first folder a sort made (carousel order, see below).
+local sortFoldersStart = 1
 function genSortOrderGroups()
 	--Trace(Serialize(musicwheel:GetCurrentSections()))
 	--Flush();
 	--do return end;
 	groups = {};
+	if RIO_CAROUSEL then
+		-- Carousel: the sort choices first, with the open sort last, then its
+		-- folders. So the folders sit right after the sort that made them,
+		-- like a folder opened in place: ... Doubles, Singles, Level 1, 2 ...
+		groups[1] = {WHEELTYPE_SORTORDER, THEME:GetString("ScreenSelectGroup","SortOrder_Group"), "SortOrder_Group"};
+		insertSpecialFolders();
+		for i, g in ipairs(groups) do
+			if g[3] == "SortOrder_"..curSort then
+				table.remove(groups, i)
+				groups[#groups+1] = g
+				break
+			end
+		end
+		sortFoldersStart = #groups + 1
+		for i,group in ipairs(musicwheel:GetCurrentSections()) do
+			groups[#groups+1] = {WHEELTYPE_FROMSORT,group[1],group[2]}
+		end;
+		return
+	end
 	for i,group in ipairs(musicwheel:GetCurrentSections()) do
 		groups[i] = {WHEELTYPE_FROMSORT,group[1],group[2]}
 	end;
@@ -341,7 +362,24 @@ local function inputs(event)
 		and event.type == "InputEventType_FirstPress"
 	if upPick and GetTimeSinceStart() - groupOpenedAt < 0.2 then upPick = false end
 	if RIO_CAROUSEL and (button == "UpLeft" or button == "UpRight") and not upPick then return end
-	if button == "Center" or button == "Start" or upPick then
+	-- Carousel: picking the sort that is open (its folders follow it) closes
+	-- it again: back to the song groups, with that sort choice highlighted.
+	local closeSort = RIO_CAROUSEL and (button == "Center" or button == "Start" or upPick)
+		and curSort ~= "Group" and groups[selection][1] == WHEELTYPE_SORTORDER
+		and groups[selection][3] == "SortOrder_"..curSort
+	if closeSort then
+		local closing = groups[selection][3]
+		if musicwheel:ChangeSort("SortOrder_Group") then
+			curSort = ToEnumShortString(GAMESTATE:GetSortOrder())
+			genDefaultGroups();
+			for i, g in ipairs(groups) do
+				if g[3] == closing then selection = i end
+			end
+			scroller:set_info_set(groups, selection);
+			setenv("cur_group",groups[selection][2]);
+			MESSAGEMAN:Broadcast("GroupChange");
+		end
+	elseif button == "Center" or button == "Start" or upPick then
 		if groups[selection][1] == WHEELTYPE_SORTORDER then
 			--MESSAGEMAN:Broadcast("SortChanged",{newSort=groups[selection][3]})
 			if musicwheel:ChangeSort(groups[selection][3]) then
@@ -352,8 +390,12 @@ local function inputs(event)
 					genSortOrderGroups();
 				end;
 				selection = 1
+				-- Carousel: land on the sort's first folder, right after the sort.
+				if RIO_CAROUSEL and GAMESTATE:GetSortOrder() ~= "SortOrder_Group" then
+					selection = sortFoldersStart
+				end
 				--SCREENMAN:SystemMessage("SortChanged")
-				scroller:set_info_set(groups, 1);
+				scroller:set_info_set(groups, selection);
 				setenv("cur_group",groups[selection][2]);
 				--scroller:set_info_set({"aaa","bbb","ccc","ddd"},1);
 				--Update the text that says the current group.
@@ -361,9 +403,12 @@ local function inputs(event)
 				--Spin the groups cuz it will look cool.
 				--It doesn't work..
 				--SCREENMAN:SystemMessage("Test!");
-				scroller:run_anonymous_function(function(self, info)
-					self.container:stoptweening():linear(.3):rotationy(360):sleep(0):rotationy(0);
-				end)
+				-- (Not in the carousel: it would undo the jackets' angles.)
+				if not RIO_CAROUSEL then
+					scroller:run_anonymous_function(function(self, info)
+						self.container:stoptweening():linear(.3):rotationy(360):sleep(0):rotationy(0);
+					end)
+				end
 			end;
 		elseif groups[selection][1]==WHEELTYPE_ALL_SONGS then
 			GAMESTATE:SetPreferredSongGroup("---Group All---")

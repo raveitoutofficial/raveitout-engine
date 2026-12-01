@@ -23,4 +23,4 @@ xcodebuild -project "$HERE/RaveItOut.xcodeproj" -scheme RaveItOut -configuration
 APP=$HERE/build/xcode/Build/Products/Release-iphoneos/RaveItOut.app
 xcrun devicectl device install app --device "$UDID" "$APP" | grep -E "App installed|ERROR"
 [[ ${1:-} == --no-run ]] && exit 0
-xcrun devicectl device process launch --device "$UDID" --console --terminate-existing "$BUNDLE"
+xcrun devicectl device process launch --device "$UDID" --terminate-existing "$BUNDLE"
