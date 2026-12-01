@@ -113,6 +113,7 @@ static NSString *LayoutName( int l )
 
 @interface RIOPanelView : UIView
 @property (nonatomic) CGFloat stripTop;	// the pads live below this y (under the 16:9 game)
+- (void)releaseAll;
 @end
 
 @implementation RIOPanelView
@@ -460,6 +461,358 @@ static UIColor *PanelColor( int i )
 }
 @end
 
+// ---------------------------------------------------------------------------
+// Touch editor panel. Shown in place of the pads while the step editor is
+// editing (RIO_iOS_EditorMode). Every control presses the editor's own
+// keyboard keys (USB HID usages, the same path as a hardware keyboard), so it
+// does exactly what StepMania 5's editor does with a keyboard.
+//   Portrait:  toolbar row, navigation row, tall note lanes.
+//   Landscape: navigation 2x2 | note lanes | actions 2x3 (rest in More).
+// Lanes: tap = note on/off (keys 1-5, doubles 1-0); hold a lane and step the
+// cursor = hold note; two fingers on a lane = roll (Shift held).
+enum
+{
+	HID_A = 0x04, HID_P = 0x13, HID_R = 0x15, HID_S = 0x16, HID_T = 0x17, HID_U = 0x18,
+	HID_1 = 0x1E, HID_0 = 0x27, HID_ENTER = 0x28, HID_ESC = 0x29, HID_SPACE = 0x2C,
+	HID_F1 = 0x3A, HID_F4 = 0x3D, HID_F5 = 0x3E, HID_F6 = 0x3F,
+	HID_INSERT = 0x49, HID_HOME = 0x4A, HID_PGUP = 0x4B, HID_DELETE = 0x4C, HID_END = 0x4D, HID_PGDN = 0x4E,
+	HID_RIGHT = 0x4F, HID_LEFT = 0x50, HID_DOWN = 0x51, HID_UP = 0x52,
+	HID_LCTRL = 0xE0, HID_LSHIFT = 0xE1,
+};
+
+static void EditorKeys( NSArray<NSNumber *> *keys, BOOL bDown )
+{
+	const double now = NSProcessInfo.processInfo.systemUptime;
+	if( bDown )
+		for( NSNumber *k in keys ) RIO_iOS_RawKeyEvent( k.intValue, 1, now );
+	else
+		for( NSNumber *k in keys.reverseObjectEnumerator ) RIO_iOS_RawKeyEvent( k.intValue, 0, now );
+}
+
+// Press and release, like tapping the keys on a keyboard (modifiers first).
+static void EditorTap( NSArray<NSNumber *> *keys )
+{
+	EditorKeys( keys, YES );
+	dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		EditorKeys( keys, NO );
+	} );
+}
+
+@interface RIOEditorButton : UIButton
+@property (nonatomic, copy) NSArray<NSNumber *> *keys;	// held while the finger is down
+@end
+@implementation RIOEditorButton
+@end
+
+@interface RIOEditorView : UIView
+@property (nonatomic) int lanes;	// 5 or 10
+@property (nonatomic) BOOL portrait;
+- (void)releaseAll;
+@end
+
+@implementation RIOEditorView
+{
+	NSMutableArray<RIOEditorButton *> *_toolbar, *_nav, *_actions;
+	RIOEditorButton *_more;
+	NSMutableArray<CAShapeLayer *> *_laneLayers;
+	NSMutableArray<UILabel *> *_laneLabels;
+	CGRect _laneRects[10];
+	std::map<void *, int> _touchLane;	// UITouch -> lane
+	int _laneCount[10];			// fingers on each lane
+	BOOL _shiftHeld;
+}
+
+- (RIOEditorButton *)button:(NSString *)icon title:(NSString *)title keys:(NSArray<NSNumber *> *)keys
+{
+	RIOEditorButton *b = [RIOEditorButton buttonWithType:UIButtonTypeSystem];
+	UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
+	c.image = [UIImage systemImageNamed:icon];
+	c.imagePlacement = NSDirectionalRectEdgeTop;
+	c.imagePadding = 4;
+	c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
+	c.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold] }];
+	c.baseBackgroundColor = [UIColor colorWithRed:0.12 green:0.12 blue:0.16 alpha:1];
+	c.baseForegroundColor = [UIColor colorWithWhite:0.95 alpha:1];
+	c.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+	c.contentInsets = NSDirectionalEdgeInsetsMake( 4, 2, 4, 2 );
+	b.configuration = c;
+	b.keys = keys;
+	if( keys )
+	{
+		// Held like a key: holding Line down repeats, and works together with
+		// a finger held on a lane (hold notes).
+		[b addTarget:self action:@selector(buttonDown:) forControlEvents:UIControlEventTouchDown];
+		[b addTarget:self action:@selector(buttonUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+	}
+	[self addSubview:b];
+	return b;
+}
+
+- (void)buttonDown:(RIOEditorButton *)b { EditorKeys( b.keys, YES ); }
+- (void)buttonUp:(RIOEditorButton *)b { EditorKeys( b.keys, NO ); }
+
+static UIAction *EditorAction( NSString *title, NSString *icon, NSArray<NSNumber *> *keys )
+{
+	return [UIAction actionWithTitle:title image:[UIImage systemImageNamed:icon] identifier:nil
+		handler:^( UIAction * ) { EditorTap( keys ); }];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame
+{
+	if( (self = [super initWithFrame:frame]) )
+	{
+		self.multipleTouchEnabled = YES;
+		self.backgroundColor = UIColor.blackColor;
+		_lanes = 5;
+		_toolbar = [NSMutableArray array];
+		_nav = [NSMutableArray array];
+		_actions = [NSMutableArray array];
+
+		// Portrait toolbar row
+		[_toolbar addObject:[self button:@"arrow.uturn.backward" title:@"Undo" keys:@[@(HID_U)]]];
+		[_toolbar addObject:[self button:@"play.fill" title:@"Play here" keys:@[@(HID_LSHIFT), @(HID_P)]]];
+		[_toolbar addObject:[self button:@"record.circle" title:@"Record" keys:@[@(HID_LCTRL), @(HID_R)]]];
+		[_toolbar addObject:[self button:@"selection.pin.in.out" title:@"Select" keys:@[@(HID_SPACE)]]];
+		[_toolbar addObject:[self button:@"scissors" title:@"Copy/paste" keys:@[@(HID_ENTER)]]];
+		[_toolbar addObject:[self button:@"square.and.arrow.down" title:@"Save" keys:@[@(HID_LCTRL), @(HID_S)]]];
+		[_toolbar addObject:[self button:@"line.3.horizontal" title:@"Edit menu" keys:@[@(HID_ESC)]]];
+		// Portrait navigation row
+		[_nav addObject:[self button:@"chevron.up.2" title:@"Measure up" keys:@[@(HID_PGUP)]]];
+		[_nav addObject:[self button:@"chevron.up" title:@"Line up" keys:@[@(HID_UP)]]];
+		[_nav addObject:[self button:@"chevron.down" title:@"Line down" keys:@[@(HID_DOWN)]]];
+		[_nav addObject:[self button:@"chevron.down.2" title:@"Measure down" keys:@[@(HID_PGDN)]]];
+		[_nav addObject:[self button:@"chevron.left" title:@"Snap" keys:@[@(HID_LEFT)]]];
+		[_nav addObject:[self button:@"chevron.right" title:@"Snap" keys:@[@(HID_RIGHT)]]];
+		[_nav addObject:[self button:@"minus.magnifyingglass" title:@"Zoom" keys:@[@(HID_LCTRL), @(HID_DOWN)]]];
+		[_nav addObject:[self button:@"plus.magnifyingglass" title:@"Zoom" keys:@[@(HID_LCTRL), @(HID_UP)]]];
+		// Landscape: navigation 2x2 and actions 2x3 (the More button is shared)
+		[_actions addObject:[self button:@"arrow.uturn.backward" title:@"Undo" keys:@[@(HID_U)]]];
+		[_actions addObject:[self button:@"play.fill" title:@"Play" keys:@[@(HID_LSHIFT), @(HID_P)]]];
+		[_actions addObject:[self button:@"record.circle" title:@"Record" keys:@[@(HID_LCTRL), @(HID_R)]]];
+		[_actions addObject:[self button:@"selection.pin.in.out" title:@"Select" keys:@[@(HID_SPACE)]]];
+		[_actions addObject:[self button:@"square.and.arrow.down" title:@"Save" keys:@[@(HID_LCTRL), @(HID_S)]]];
+		for( RIOEditorButton *b in @[_toolbar[2], _actions[2]] )
+		{
+			UIButtonConfiguration *c = b.configuration;
+			c.baseForegroundColor = [UIColor colorWithRed:1 green:0.35 blue:0.35 alpha:1];
+			b.configuration = c;
+		}
+
+		_more = [self button:@"ellipsis" title:@"More" keys:nil];
+		_more.menu = [UIMenu menuWithTitle:@"" children:@[
+			[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+				EditorAction( @"Copy / paste (area menu)", @"scissors", @[@(HID_ENTER)] ),
+				EditorAction( @"Edit menu", @"line.3.horizontal", @[@(HID_ESC)] ),
+				EditorAction( @"Timing (BPM, stops…)", @"metronome", @[@(HID_F4)] ),
+				EditorAction( @"Help (all keys)", @"questionmark.circle", @[@(HID_F1)] ),
+			]],
+			[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+				EditorAction( @"Play from start", @"backward.end.fill", @[@(HID_LCTRL), @(HID_P)] ),
+				EditorAction( @"Play selection", @"play.square", @[@(HID_P)] ),
+				EditorAction( @"Go to start", @"arrow.up.to.line", @[@(HID_HOME)] ),
+				EditorAction( @"Go to end", @"arrow.down.to.line", @[@(HID_END)] ),
+			]],
+			[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+				EditorAction( @"Snap finer", @"chevron.left", @[@(HID_LEFT)] ),
+				EditorAction( @"Snap coarser", @"chevron.right", @[@(HID_RIGHT)] ),
+				EditorAction( @"Zoom in", @"plus.magnifyingglass", @[@(HID_LCTRL), @(HID_UP)] ),
+				EditorAction( @"Zoom out", @"minus.magnifyingglass", @[@(HID_LCTRL), @(HID_DOWN)] ),
+			]],
+			[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+				EditorAction( @"Insert beat", @"plus.square", @[@(HID_INSERT)] ),
+				EditorAction( @"Delete beat", @"minus.square", @[@(HID_DELETE)] ),
+				EditorAction( @"Switch song/step timing", @"clock.arrow.2.circlepath", @[@(HID_T)] ),
+				EditorAction( @"Previous chart", @"chevron.backward.square", @[@(HID_F5)] ),
+				EditorAction( @"Next chart", @"chevron.forward.square", @[@(HID_F6)] ),
+			]],
+		]];
+		_more.showsMenuAsPrimaryAction = YES;
+
+		_laneLayers = [NSMutableArray array];
+		_laneLabels = [NSMutableArray array];
+		for( int i = 0; i < 10; ++i )
+		{
+			CAShapeLayer *l = [CAShapeLayer layer];
+			l.lineWidth = 3;
+			[self.layer addSublayer:l];
+			[_laneLayers addObject:l];
+			UILabel *t = [[UILabel alloc] init];
+			t.textAlignment = NSTextAlignmentCenter;
+			t.text = @[@"↙", @"↖", @"■", @"↗", @"↘"][i % 5];
+			t.textColor = PanelColor( i );
+			[self addSubview:t];
+			[_laneLabels addObject:t];
+			_laneCount[i] = 0;
+		}
+	}
+	return self;
+}
+
+- (void)setLanes:(int)lanes
+{
+	if( lanes == _lanes ) return;
+	[self releaseAll];
+	_lanes = lanes;
+	[self setNeedsLayout];
+}
+
+- (void)setPortrait:(BOOL)portrait
+{
+	if( portrait == _portrait ) return;
+	_portrait = portrait;
+	[self setNeedsLayout];
+}
+
+static void LayRow( NSArray<UIView *> *views, CGFloat x0, CGFloat y, CGFloat x1, CGFloat h, CGFloat gap )
+{
+	const NSUInteger n = views.count;
+	const CGFloat w = (x1 - x0 - gap * (n - 1)) / n;
+	for( NSUInteger i = 0; i < n; ++i )
+		views[i].frame = CGRectMake( x0 + i * (w + gap), y, w, h );
+}
+
+static void LayGrid( NSArray<UIView *> *views, int cols, CGRect r, CGFloat gap )
+{
+	const int rows = (int) ((views.count + cols - 1) / cols);
+	const CGFloat w = (r.size.width - gap * (cols - 1)) / cols, h = (r.size.height - gap * (rows - 1)) / rows;
+	for( NSUInteger i = 0; i < views.count; ++i )
+		views[i].frame = CGRectMake( r.origin.x + (i % cols) * (w + gap), r.origin.y + (i / cols) * (h + gap), w, h );
+}
+
+- (void)layoutSubviews
+{
+	[super layoutSubviews];
+	const CGFloat W = self.bounds.size.width, H = self.bounds.size.height;
+	const CGFloat m = 12, gap = 8;
+	CGRect lanes;
+	for( UIView *v in _toolbar ) v.hidden = !_portrait;
+	for( UIView *v in _actions ) v.hidden = _portrait;
+	if( _portrait )
+	{
+		const CGFloat rowH = MAX( 44, MIN( 68, H * 0.13 ) );
+		NSMutableArray *top = [_toolbar mutableCopy];
+		[top addObject:_more];
+		LayRow( top, m, m, W - m, rowH, gap );
+		LayRow( _nav, m, m + rowH + gap, W - m, rowH, gap );
+		const CGFloat y = m + 2 * (rowH + gap) + 4;
+		lanes = CGRectMake( m, y, W - 2 * m, H - y - m );
+	}
+	else
+	{
+		const CGFloat h = H - 2 * m;
+		const CGFloat navW = MIN( 190, W * 0.14 ), actW = MIN( 280, W * 0.2 );
+		// navigation 2x2: Measure up, Line up / Measure down, Line down
+		LayGrid( @[_nav[0], _nav[1], _nav[3], _nav[2]], 2, CGRectMake( m, m, navW, h ), gap );
+		for( NSUInteger i = 4; i < _nav.count; ++i ) _nav[i].hidden = YES;
+		NSMutableArray *acts = [_actions mutableCopy];
+		[acts addObject:_more];
+		LayGrid( acts, 3, CGRectMake( W - m - actW, m, actW, h ), gap );
+		lanes = CGRectMake( m + navW + 16, m, W - 2 * m - navW - actW - 32, h );
+	}
+	if( _portrait )
+		for( UIView *v in _nav ) v.hidden = NO;
+
+	const CGFloat lg = _lanes > 5 ? 6 : 12;
+	const CGFloat lw = (lanes.size.width - lg * (_lanes - 1)) / _lanes;
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	for( int i = 0; i < 10; ++i )
+	{
+		const BOOL on = i < _lanes;
+		_laneLayers[i].hidden = !on;
+		_laneLabels[i].hidden = !on;
+		if( !on ) { _laneRects[i] = CGRectZero; continue; }
+		CGRect r = CGRectMake( lanes.origin.x + i * (lw + lg), lanes.origin.y, lw, lanes.size.height );
+		_laneRects[i] = r;
+		_laneLayers[i].path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:14].CGPath;
+		_laneLabels[i].frame = r;
+		_laneLabels[i].font = [UIFont systemFontOfSize:MIN( r.size.width, r.size.height ) * 0.4 weight:UIFontWeightBold];
+		[self paintLane:i];
+	}
+	[CATransaction commit];
+}
+
+- (void)paintLane:(int)i
+{
+	UIColor *c = PanelColor( i );
+	_laneLayers[i].strokeColor = [c colorWithAlphaComponent:0.75].CGColor;
+	_laneLayers[i].fillColor = (_laneCount[i] > 0 ? [c colorWithAlphaComponent:0.35] : [UIColor colorWithWhite:0.06 alpha:1]).CGColor;
+}
+
+- (int)laneAt:(CGPoint)p
+{
+	for( int i = 0; i < _lanes; ++i )
+		if( CGRectContainsPoint( _laneRects[i], p ) ) return i;
+	return -1;
+}
+
+static int LaneKey( int i ) { return i < 9 ? HID_1 + i : HID_0; }	// 1-9, then 0
+
+- (void)setTouch:(UITouch *)t lane:(int)lane
+{
+	void *key = (__bridge void *) t;
+	auto it = _touchLane.find( key );
+	const int old = it == _touchLane.end() ? -1 : it->second;
+	if( old == lane ) return;
+	const double now = t.timestamp;
+	if( old >= 0 )
+	{
+		if( --_laneCount[old] == 0 ) RIO_iOS_RawKeyEvent( LaneKey( old ), 0, now );
+		[self paintLane:old];
+		_touchLane.erase( key );
+	}
+	if( lane >= 0 )
+	{
+		if( _laneCount[lane]++ == 0 ) RIO_iOS_RawKeyEvent( LaneKey( lane ), 1, now );
+		[self paintLane:lane];
+		_touchLane[key] = lane;
+	}
+	// Two fingers on one lane = roll: Shift held while laying the hold.
+	BOOL roll = NO;
+	for( int i = 0; i < _lanes; ++i ) if( _laneCount[i] >= 2 ) roll = YES;
+	if( roll != _shiftHeld )
+	{
+		_shiftHeld = roll;
+		RIO_iOS_RawKeyEvent( HID_LSHIFT, roll ? 1 : 0, now );
+	}
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+	for( UITouch *t in touches ) [self setTouch:t lane:[self laneAt:[t locationInView:self]]];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+	for( UITouch *t in touches ) [self setTouch:t lane:[self laneAt:[t locationInView:self]]];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+	for( UITouch *t in touches ) [self setTouch:t lane:-1];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+	for( UITouch *t in touches ) [self setTouch:t lane:-1];
+}
+
+// Lets go of everything (panel hidden, lanes changed, app in background).
+- (void)releaseAll
+{
+	const double now = NSProcessInfo.processInfo.systemUptime;
+	for( int i = 0; i < 10; ++i )
+	{
+		if( _laneCount[i] > 0 ) RIO_iOS_RawKeyEvent( LaneKey( i ), 0, now );
+		_laneCount[i] = 0;
+		if( i < (int) _laneLayers.count ) [self paintLane:i];
+	}
+	_touchLane.clear();
+	if( _shiftHeld ) RIO_iOS_RawKeyEvent( HID_LSHIFT, 0, now );
+	_shiftHeld = NO;
+	for( NSArray<RIOEditorButton *> *row in @[_toolbar, _nav, _actions] )
+		for( RIOEditorButton *b in row )
+			if( b.tracking || b.highlighted ) EditorKeys( b.keys, NO );
+}
+@end
+
 @interface RIOGameViewController : UIViewController
 @end
 
@@ -469,6 +822,9 @@ static UIColor *PanelColor( int i )
 	int _panSteps;
 	int _panAxis;		// 0 = not decided yet, 1 = sideways (wheel), 2 = up/down (song group)
 	BOOL _groupSent;
+	int _editSteps;		// editor: cursor/snap steps sent during this swipe
+	CGFloat _pinchBase;	// editor: pinch scale at the last zoom step
+	int _editorMode;	// last RIO_iOS_EditorMode()
 }
 
 // Menus: swipe across the game picture to move (finger left = DownRight =
@@ -530,8 +886,51 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 		MenuPump();
 }
 
+// Editor: swipe the chart. Up/down moves the cursor one snap step per
+// kEditStep points (the chart follows the finger: dragging up goes later in
+// the song); left/right changes the snap. No coasting: editing wants exact
+// steps.
+static const CGFloat kEditStep = 34, kEditSnapStep = 90;
+- (void)onEditorPan:(UIPanGestureRecognizer *)g
+{
+	CGPoint t = [g translationInView:g.view];
+	if( g.state == UIGestureRecognizerStateBegan )
+	{
+		_panAxis = 0;
+		_editSteps = 0;
+	}
+	if( _panAxis == 0 && hypot( t.x, t.y ) >= kAxisDecide )
+		_panAxis = fabs( t.y ) > fabs( t.x ) ? 2 : 1;
+	if( _panAxis == 0 || (g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged) )
+		return;
+	const int steps = _panAxis == 2 ? (int) (-t.y / kEditStep) : (int) (t.x / kEditSnapStep);
+	for( ; _editSteps < steps; ++_editSteps )
+		EditorTap( @[@(_panAxis == 2 ? HID_DOWN : HID_RIGHT)] );
+	for( ; _editSteps > steps; --_editSteps )
+		EditorTap( @[@(_panAxis == 2 ? HID_UP : HID_LEFT)] );
+}
+
+- (void)onPinch:(UIPinchGestureRecognizer *)g
+{
+	if( RIO_iOS_EditorMode() == 0 )
+		return;
+	if( g.state == UIGestureRecognizerStateBegan )
+		_pinchBase = 1;
+	else if( g.state == UIGestureRecognizerStateChanged )
+	{
+		// Each 25% of spread or squeeze is one zoom step (Ctrl+Up / Ctrl+Down).
+		while( g.scale > _pinchBase * 1.25 ) { _pinchBase *= 1.25; EditorTap( @[@(HID_LCTRL), @(HID_UP)] ); }
+		while( g.scale < _pinchBase / 1.25 ) { _pinchBase /= 1.25; EditorTap( @[@(HID_LCTRL), @(HID_DOWN)] ); }
+	}
+}
+
 - (void)onPan:(UIPanGestureRecognizer *)g
 {
+	if( RIO_iOS_EditorMode() != 0 )
+	{
+		[self onEditorPan:g];
+		return;
+	}
 	CGPoint t = [g translationInView:g.view];
 	if( g.state == UIGestureRecognizerStateBegan )
 	{
@@ -582,6 +981,8 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 
 - (void)onTap:(UITapGestureRecognizer *)g
 {
+	if( RIO_iOS_EditorMode() != 0 )
+		return;	// the lanes place notes; a tap on the chart does nothing
 	g_iPending = 0;	// a tap stops any coasting, then selects
 	SendMenuPress( 2 );
 }
@@ -604,6 +1005,7 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 
 	[game addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)]];
 	[game addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)]];
+	[game addGestureRecognizer:[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(onPinch:)]];
 
 	NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
 	// Pause rendering only when the app is really in the background (no GPU
@@ -623,6 +1025,11 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	RIOPanelView *panels = [[RIOPanelView alloc] initWithFrame:CGRectZero];
 	panels.tag = 42;
 	[view addSubview:panels];
+
+	RIOEditorView *editor = [[RIOEditorView alloc] initWithFrame:CGRectZero];
+	editor.tag = 43;
+	editor.hidden = YES;
+	[view addSubview:editor];
 }
 
 - (void)viewDidLayoutSubviews
@@ -644,6 +1051,11 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	panels.stripTop = gameH;
 	panels.frame = b;	// panels are placed per layout
 	[panels setNeedsLayout];
+	// The editor panel fills the strip under the game, above the Home swipe.
+	RIOEditorView *editor = (RIOEditorView *) [self.view viewWithTag:43];
+	const CGFloat lift = MAX( 30.0, self.view.safeAreaInsets.bottom + 12 ) - 12;
+	editor.frame = CGRectMake( b.origin.x, b.origin.y + gameH, b.size.width, MAX( 0, b.size.height - gameH - lift ) );
+	editor.portrait = self.view.bounds.size.height > self.view.bounds.size.width;
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -677,7 +1089,7 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	[nc addObserverForName:GCKeyboardDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue
 		usingBlock:^(NSNotification *) { RIO_iOS_Log( "keyboard disconnected" ); ReleaseHeldKeys(); }];
 	[nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue
-		usingBlock:^(NSNotification *) { ReleaseHeldKeys(); }];
+		usingBlock:^(NSNotification *) { ReleaseHeldKeys(); [(RIOEditorView *) [self.view viewWithTag:43] releaseAll]; }];
 
 	NSThread *game = [[NSThread alloc] initWithBlock:^{
 		static char arg0[] = "StepMania";
@@ -692,7 +1104,27 @@ static void MenuStep( int iDir )	// +1 next, -1 previous
 	[game start];
 }
 
-- (void)rateTick:(CADisplayLink *)link {}	// only there to ask for the full refresh rate
+// Asks for the full refresh rate, and swaps the pads for the editor panel
+// when the step editor starts or stops editing.
+- (void)rateTick:(CADisplayLink *)link
+{
+	const int mode = RIO_iOS_EditorMode();
+	if( mode == _editorMode )
+		return;
+	_editorMode = mode;
+	RIOPanelView *panels = (RIOPanelView *) [self.view viewWithTag:42];
+	RIOEditorView *editor = (RIOEditorView *) [self.view viewWithTag:43];
+	if( mode != 0 )
+	{
+		[panels releaseAll];
+		editor.lanes = mode == 2 ? 10 : 5;
+	}
+	else
+		[editor releaseAll];
+	panels.hidden = mode != 0;
+	editor.hidden = mode == 0;
+	RIO_iOS_Log( mode ? "editor panel shown" : "editor panel hidden" );
+}
 
 // Hardware keyboards (Magic Keyboard, Bluetooth, USB). The GameController
 // framework reports every key down and up, modifiers on their own included,

@@ -6,8 +6,11 @@
 #include "ScreenManager.h"
 #include "Screen.h"
 #include "GameState.h"
+#include "ScreenEdit.h"
+#include "Style.h"
 
 #include <vector>
+#include <atomic>
 
 REGISTER_INPUT_HANDLER_CLASS2( iOS, iOS );
 
@@ -32,6 +35,9 @@ namespace
 		KEY_ESC, KEY_HYPHEN, KEY_SCRLLOCK,
 	};
 }
+
+static std::atomic<int> g_iEditorMode( 0 );
+extern "C" int RIO_iOS_EditorMode( void ) { return g_iEditorMode.load(); }
 
 extern "C" void RIO_iOS_PanelEvent( int iPanel, int bDown, double fTimestamp )
 {
@@ -162,6 +168,17 @@ void InputHandler_iOS::Update()
 	Screen *pTop = SCREENMAN ? SCREENMAN->GetTopScreen() : NULL;
 	const bool bGameplay = pTop != NULL && pTop->GetScreenType() == gameplay;
 	const bool bWheel = pTop != NULL && pTop->GetName().find( "SelectMusic" ) != RString::npos;
+	{
+		// Tell the shell when the step editor is editing (its touch panel).
+		int iMode = 0;
+		ScreenEdit *pEdit = dynamic_cast<ScreenEdit *>( pTop );
+		if( pEdit != NULL && pEdit->GetEditState() == STATE_EDITING )
+		{
+			const Style *pStyle = GAMESTATE ? GAMESTATE->GetCurrentStyle( PLAYER_1 ) : NULL;
+			iMode = (pStyle != NULL && pStyle->m_iColsPerPlayer > 5) ? 2 : 1;
+		}
+		g_iEditorMode.store( iMode );
+	}
 	for( size_t i = 0; i < events.size(); ++i )
 	{
 		PanelEvent ev = events[i];

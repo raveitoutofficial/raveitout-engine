@@ -46,6 +46,11 @@ void RIO_iOS_KeyEvent( int iKey, int bDown, double fTimestamp );
  * its own KEY_*, so the whole keyboard works (the editor needs most of it). */
 void RIO_iOS_RawKeyEvent( int iHIDUsage, int bDown, double fTimestamp );
 
+/* 0 = not editing; 1 = the step editor is in its editing state with 5 lanes,
+ * 2 = with 10 lanes (doubles). The shell shows its touch editor panel then.
+ * Playing or recording in the editor reports 0, so the pads come back. */
+int RIO_iOS_EditorMode( void );
+
 /* Called by the engine once a frame before presenting. Blocks while the app is
  * not active (home screen, app switcher, Control Center): iOS doesn't allow GPU
  * work in the background. Returns 1 if it waited. Implemented in the shell. */
