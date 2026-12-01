@@ -300,6 +300,9 @@ end;
 --Input handler. Brought to you by PIU Delta NEX Rebirth.
 --=======================================================
 local button_history = {"none", "none", "none", "none"};
+-- When the group select last opened. The press that opens it also reaches
+-- this handler right away, so UpLeft/UpRight only pick after a moment.
+local groupOpenedAt = -1
 local function inputs(event)
 	
 	local pn= event.PlayerNumber
@@ -311,7 +314,15 @@ local function inputs(event)
 	-- If it's a release, ignore it.
 	if event.type == "InputEventType_Release" then return end
 	
-	if button == "Center" or button == "Start" then
+	-- Carousel: UpLeft/UpRight (and a swipe up/down on iOS) open this group
+	-- select, and pressing one again picks the highlighted folder, so
+	-- switching folders is up, sideways, up. First presses only, so holding
+	-- the panel that opened it doesn't pick straight away.
+	local upPick = RIO_CAROUSEL and (button == "UpLeft" or button == "UpRight")
+		and event.type == "InputEventType_FirstPress"
+	if upPick and GetTimeSinceStart() - groupOpenedAt < 0.2 then upPick = false end
+	if RIO_CAROUSEL and (button == "UpLeft" or button == "UpRight") and not upPick then return end
+	if button == "Center" or button == "Start" or upPick then
 		if groups[selection][1] == WHEELTYPE_SORTORDER then
 			--MESSAGEMAN:Broadcast("SortChanged",{newSort=groups[selection][3]})
 			if musicwheel:ChangeSort(groups[selection][3]) then
@@ -469,6 +480,7 @@ local t = Def.ActorFrame{
 	end;
 	
 	StartSelectingGroupMessageCommand=function(self,params)
+		groupOpenedAt = GetTimeSinceStart()
 		local curItem = scroller:get_actor_item_at_focus_pos();
 		--SCREENMAN:SystemMessage(ListActorChildren(curItem.container));
 		if RIO_CAROUSEL then
