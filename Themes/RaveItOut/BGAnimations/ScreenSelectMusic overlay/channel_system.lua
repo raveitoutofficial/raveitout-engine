@@ -36,7 +36,45 @@ end;
 --Item Scroller. Must be defined at the top to have 'scroller' var accessible to the rest of the lua.
 --==========================
 local scroller = setmetatable({disable_wrapping= false}, item_scroller_mt)
-local numWheelItems = 15
+local numWheelItems = RIO_CAROUSEL and RIO_CAROUSEL_ITEMS or 15 -- carousel: as many as the song wheel, so the edges stay filled
+
+--==========================
+-- Carousel motion (like the song wheel). The list itself moves a whole step
+-- per press; pickerLag is how far the picture still trails behind it, in
+-- items. Every frame the lag shrinks toward 0 (one item per
+-- RIO_CAROUSEL_SWITCH, faster when far behind, like the engine's wheel) and
+-- every jacket is placed at its step plus the lag, so quick presses and
+-- swipes glide instead of restarting a slide each step.
+--==========================
+local pickerLag = 0
+local function placePickerItem(item)
+	local c = item.container
+	local o = item.offset + pickerLag
+	local x, z, r, alpha = RioCarouselScreenSlot(o)
+	c:stoptweening()
+	if not x or alpha <= 0 then
+		c:visible(false)
+		return
+	end
+	c:visible(true):x(x):zoom(z):rotationy(r):diffusealpha(alpha):z(-math.abs(o))
+end
+local function pickerStep(dir)	-- the list moved one item (+1 = next)
+	pickerLag = math.max(-3, math.min(3, pickerLag + dir))
+end
+local function pickerUpdate(self, dt)
+	if pickerLag == 0 then return end
+	local speed = dt / RIO_CAROUSEL_SWITCH * math.max(1, math.abs(pickerLag))
+	if math.abs(pickerLag) <= speed then
+		pickerLag = 0
+	elseif pickerLag > 0 then
+		pickerLag = pickerLag - speed
+	else
+		pickerLag = pickerLag + speed
+	end
+	for _, item in ipairs(scroller.items) do
+		if item.offset then placePickerItem(item) end
+	end
+end
 
 -- Scroller function thingy
 local item_mt= {
@@ -78,22 +116,10 @@ local item_mt= {
 	transform= function(self, item_index, num_items, is_focus)
 		local offsetFromCenter = item_index-math.floor(numWheelItems/2)
 		if RIO_CAROUSEL then
-			-- Same layout and speed as the song wheel (Scripts/10 Carousel.lua):
-			-- angled jackets packed on both sides, the inner ones in front,
-			-- a short slide per step. An item that wraps around from one end
-			-- to the other jumps instead of flying across the screen.
-			local c = self.container
-			local x, z, r, alpha = RioCarouselScreenSlot(offsetFromCenter)
-			local jump = self.lastOffset == nil or math.abs(offsetFromCenter - self.lastOffset) > 1
-			self.lastOffset = offsetFromCenter
-			c:stoptweening()
-			if not x then
-				c:visible(false)
-				return
-			end
-			if not jump then c:linear(RIO_CAROUSEL_SWITCH) end
-			c:visible(alpha > 0):x(x):zoom(z):rotationy(r):diffusealpha(alpha)
-				:z(-math.abs(offsetFromCenter))
+			-- Carousel: each item only remembers its whole-step place here;
+			-- placePickerItem draws it at that place plus the sliding lag.
+			self.offset = offsetFromCenter
+			placePickerItem(self)
 			return
 		end
 		--PrimeWheel(self.container,offsetFromCenter,item_index,numWheelItems)
@@ -441,6 +467,7 @@ local function inputs(event)
 		else
 			selection = selection - 1 ;
 		end;
+		if RIO_CAROUSEL then pickerStep(-1) end
 		scroller:scroll_by_amount(-1);
 		setenv("cur_group",groups[selection][2]);
 		MESSAGEMAN:Broadcast("GroupChange");
@@ -452,6 +479,7 @@ local function inputs(event)
 		else
 			selection = selection + 1
 		end
+		if RIO_CAROUSEL then pickerStep(1) end
 		scroller:scroll_by_amount(1);
 		setenv("cur_group",groups[selection][2]);
 		MESSAGEMAN:Broadcast("GroupChange");
@@ -654,7 +682,7 @@ if RIO_CAROUSEL then
 	-- Carousel: lined up with the song wheel's centre square, with the same
 	-- perspective (fov 90), drawn back to front by z (inner jackets in front).
 	t[#t+1] = Def.ActorFrame{
-		InitCommand=function(self) self:fov(90) end;
+		InitCommand=function(self) self:fov(90):SetUpdateFunction(pickerUpdate) end;
 		OnCommand=function(self) self:GetChild("foo"):SetDrawByZPosition(true) end;
 		scroller:create_actors("foo", numWheelItems, item_mt, SCREEN_CENTER_X, RioCarouselCenterY());
 	};
