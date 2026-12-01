@@ -15,7 +15,7 @@ namespace
 {
 	struct PanelEvent
 	{
-		int iPanel;		// 0-4 = P1 DownLeft, UpLeft, Center, UpRight, DownRight; 5-9 = P2
+		int iPanel;		// 0-4 = P1 DownLeft, UpLeft, Center, UpRight, DownRight; 5-9 = P2; 10+ = RIO_iOS_Key*
 		bool bDown;
 		double fTimestamp;	// seconds, same clock as mach_absolute_time (UITouch.timestamp)
 		bool bMenuOnly;		// from a swipe/tap on the game picture: dropped in gameplay
@@ -24,9 +24,11 @@ namespace
 	RageMutex *g_pLock = NULL;
 	std::vector<PanelEvent> g_Pending;
 
-	const DeviceButton g_PanelKeys[10] = {
+	const DeviceButton g_PanelKeys[RIO_iOS_NumKeys] = {
 		KEY_Cz, KEY_Cq, KEY_Cs, KEY_Ce, KEY_Cc,
 		KEY_KP_C1, KEY_KP_C7, KEY_KP_C5, KEY_KP_C9, KEY_KP_C3,
+		// Default keys (InputMapper): Esc = P1 Back, - = P2 Back, Scroll Lock = Operator
+		KEY_ESC, KEY_HYPHEN, KEY_SCRLLOCK,
 	};
 }
 
@@ -35,6 +37,15 @@ extern "C" void RIO_iOS_PanelEvent( int iPanel, int bDown, double fTimestamp )
 	if( g_pLock == NULL || iPanel < 0 || iPanel >= 10 )
 		return;
 	PanelEvent ev = { iPanel, bDown != 0, fTimestamp, false };
+	LockMut( *g_pLock );
+	g_Pending.push_back( ev );
+}
+
+extern "C" void RIO_iOS_KeyEvent( int iKey, int bDown, double fTimestamp )
+{
+	if( g_pLock == NULL || iKey < 10 || iKey >= RIO_iOS_NumKeys )
+		return;
+	PanelEvent ev = { iKey, bDown != 0, fTimestamp, false };
 	LockMut( *g_pLock );
 	g_Pending.push_back( ev );
 }

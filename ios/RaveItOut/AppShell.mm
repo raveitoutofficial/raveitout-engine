@@ -118,6 +118,7 @@ static NSString *LayoutName( int l )
 	int _fingers[10];
 	std::map<void *, unsigned> _touchPanels;	// UITouch -> bitmask of panels it presses
 	UIButton *_switch;
+	UIButton *_controls;	// Back P1 / Back P2 / Operator (keys the pads don't have)
 	UILabel *_toast;
 }
 
@@ -158,6 +159,30 @@ static UIColor *PanelColor( int i )
 		_switch.accessibilityLabel = @"Switch pad layout";
 		[_switch addTarget:self action:@selector(nextLayout) forControlEvents:UIControlEventTouchUpInside];
 		[self addSubview:_switch];
+
+		// Cabinet buttons the pads don't have. A short press of the engine's
+		// default key for each, like tapping it on a keyboard.
+		_controls = [UIButton buttonWithType:UIButtonTypeSystem];
+		[_controls setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+		_controls.tintColor = _switch.tintColor;
+		_controls.backgroundColor = _switch.backgroundColor;
+		_controls.layer.cornerRadius = 12;
+		_controls.accessibilityLabel = @"Back and operator";
+		UIAction *(^key)(NSString *, NSString *, int) = ^UIAction *( NSString *title, NSString *icon, int iKey ) {
+			return [UIAction actionWithTitle:title image:[UIImage systemImageNamed:icon] identifier:nil handler:^( UIAction *a ) {
+				RIO_iOS_KeyEvent( iKey, 1, NSProcessInfo.processInfo.systemUptime );
+				dispatch_after( dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.08 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+					RIO_iOS_KeyEvent( iKey, 0, NSProcessInfo.processInfo.systemUptime );
+				} );
+			}];
+		};
+		_controls.menu = [UIMenu menuWithTitle:@"" children:@[
+			key( @"Back (Player 1)", @"arrow.uturn.backward", RIO_iOS_KeyBackP1 ),
+			key( @"Back (Player 2)", @"arrow.uturn.backward", RIO_iOS_KeyBackP2 ),
+			key( @"Operator Menu", @"wrench.and.screwdriver", RIO_iOS_KeyOperator ),
+		]];
+		_controls.showsMenuAsPrimaryAction = YES;
+		[self addSubview:_controls];
 
 		_toast = [[UILabel alloc] init];
 		_toast.textColor = UIColor.whiteColor;
@@ -251,6 +276,7 @@ static UIColor *PanelColor( int i )
 	[self computeRects];
 	CGRect b = self.bounds;
 	_switch.frame = CGRectMake( b.size.width - 56 - 12, 12, 56, 56 );
+	_controls.frame = CGRectOffset( _switch.frame, -(56 + 8), 0 );
 
 	[CATransaction begin];
 	[CATransaction setDisableActions:YES];
@@ -322,10 +348,11 @@ static UIColor *PanelColor( int i )
 	return [self panelsAt:[t locationInView:self] radius:rad];
 }
 
-// Only the panels and the layout button take touches.
+// Only the panels and the two buttons take touches.
 - (BOOL)pointInside:(CGPoint)pt withEvent:(UIEvent *)event
 {
-	return [self panelsAt:pt radius:10] != 0 || CGRectContainsPoint( _switch.frame, pt );
+	return [self panelsAt:pt radius:10] != 0 || CGRectContainsPoint( _switch.frame, pt ) ||
+		CGRectContainsPoint( _controls.frame, pt );
 }
 
 - (void)releaseAll

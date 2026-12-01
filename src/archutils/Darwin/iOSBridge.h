@@ -36,6 +36,11 @@ void RIO_iOS_PanelEvent( int iPanel, int bDown, double fTimestamp );
  * menus such as the song wheel react to it. */
 void RIO_iOS_MenuEvent( int iPanel, int bDown, double fTimestamp );
 
+/* Cabinet buttons the pads don't have, pressed from the shell's controls menu.
+ * They are the engine's default keyboard keys for those buttons. */
+enum { RIO_iOS_KeyBackP1 = 10, RIO_iOS_KeyBackP2, RIO_iOS_KeyOperator, RIO_iOS_NumKeys };
+void RIO_iOS_KeyEvent( int iKey, int bDown, double fTimestamp );
+
 /* Called by the engine once a frame before presenting. Blocks while the app is
  * not active (home screen, app switcher, Control Center): iOS doesn't allow GPU
  * work in the background. Returns 1 if it waited. Implemented in the shell. */
