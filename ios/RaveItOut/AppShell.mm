@@ -1046,6 +1046,15 @@ static const CGFloat kEditStep = 34, kEditSnapStep = 90;
 	// 16:9 that fits, centered across, pinned to the top.
 	CGFloat gameW = MIN( b.size.width, round(b.size.height * 16 / 9) );
 	CGFloat gameH = round( gameW * 9 / 16 );
+	// The editor panel needs a strip under the game. Where the game would
+	// fill (almost) the whole height (iPhone in landscape), shrink it while
+	// the editor is open: still 16:9 and centered, it just leaves room.
+	const CGFloat kEditorStrip = 150;
+	if( _editorMode != 0 && b.size.height - gameH < kEditorStrip )
+	{
+		gameH = MAX( 120, b.size.height - kEditorStrip );
+		gameW = round( gameH * 16 / 9 );
+	}
 	[self.view viewWithTag:41].frame = CGRectMake( b.origin.x + round((b.size.width - gameW) / 2), b.origin.y, gameW, gameH );
 	RIOPanelView *panels = (RIOPanelView *) [self.view viewWithTag:42];
 	panels.stripTop = gameH;
@@ -1123,6 +1132,7 @@ static const CGFloat kEditStep = 34, kEditSnapStep = 90;
 		[editor releaseAll];
 	panels.hidden = mode != 0;
 	editor.hidden = mode == 0;
+	[self.view setNeedsLayout];	// the game may shrink to make room (iPhone landscape)
 	RIO_iOS_Log( mode ? "editor panel shown" : "editor panel hidden" );
 }
 
