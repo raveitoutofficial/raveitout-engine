@@ -63,7 +63,9 @@ local function pickerStep(dir)	-- the list moved one item (+1 = next)
 end
 local function pickerUpdate(self, dt)
 	if pickerLag == 0 then return end
-	local speed = (0.2 + math.abs(pickerLag) / RIO_CAROUSEL_SWITCH) * dt
+	-- A touch more friction than the song wheel (0.3 and 0.085 s instead of
+	-- 0.2 and SwitchSeconds), so it settles a little sooner after a flick.
+	local speed = (0.3 + math.abs(pickerLag) / (RIO_CAROUSEL_SWITCH * 0.85)) * dt
 	if math.abs(pickerLag) <= speed then
 		pickerLag = 0
 	elseif pickerLag > 0 then
