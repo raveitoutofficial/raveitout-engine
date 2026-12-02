@@ -10,6 +10,7 @@
 #include "PrefsManager.h"
 #include "DisplaySpec.h"
 #include "arch/LowLevelWindow/LowLevelWindow_Android.h"
+#include "archutils/Unix/AndroidBridge.h"
 
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
@@ -609,8 +610,106 @@ bool RageDisplay_GLES3::BeginFrame()
 	return RageDisplay::BeginFrame();
 }
 
+static void ApplyBlend( BlendMode mode );
+
+/* The on-screen pads, drawn over the finished frame in window pixels. Same
+ * look as the iPad's: a faint plate per panel and an arrow (or the centre
+ * square) in the panel's colour, bright while a finger is on it. The shell
+ * owns the layout (RIO_Android_GetPanels), so drawing and touch agree. */
+static void AddTri( std::vector<GVert> &v, const float *a, const float *b, const float *c, const uint8_t *col )
+{
+	const float *p[3] = { a, b, c };
+	for( int k = 0; k < 3; ++k )
+	{
+		GVert g = {};
+		g.p[0] = p[k][0]; g.p[1] = p[k][1];
+		g.n[2] = 1; g.tms[0] = g.tms[1] = 1;
+		memcpy( g.c, col, 4 );
+		v.push_back( g );
+	}
+}
+
+static void DrawPadOverlay( RageDisplay_GLES3::Impl &g, int w, int h )
+{
+	float rects[5 * 4];
+	int lit[5];
+	const int n = RIO_Android_GetPanels( w, h, rects, lit, 5 );
+	if( n <= 0 )
+		return;
+
+	static std::vector<GVert> v;
+	v.clear();
+	static const uint8_t kColor[5][3] = {
+		{ 51, 140, 255 }, { 255, 64, 89 }, { 255, 217, 51 }, { 255, 64, 89 }, { 51, 140, 255 } };
+	// Arrow pointing up-left in a unit box (iPad shape), then rotated per panel.
+	static const float kArrow[7][2] = {
+		{ -0.5f, -0.5f }, { 0.25f, -0.5f }, { 0.02f, -0.27f }, { 0.5f, 0.21f },
+		{ 0.21f, 0.5f }, { -0.27f, 0.02f }, { -0.5f, 0.25f } };
+	static const int kRot[5] = { 3, 0, 0, 1, 2 };	// quarter turns clockwise: DL, UL, C, UR, DR
+	for( int i = 0; i < n; ++i )
+	{
+		const float x = rects[i*4], y = rects[i*4+1], rw = rects[i*4+2], rh = rects[i*4+3];
+		const bool on = lit[i] != 0;
+
+		// Plate.
+		const uint8_t plate[4] = { 255, 255, 255, (uint8_t) (on ? 46 : 10) };
+		const float p0[2] = { x, y }, p1[2] = { x + rw, y }, p2[2] = { x + rw, y + rh }, p3[2] = { x, y + rh };
+		AddTri( v, p0, p1, p2, plate );
+		AddTri( v, p0, p2, p3, plate );
+
+		// Arrow / centre square.
+		const uint8_t col[4] = { kColor[i % 5][0], kColor[i % 5][1], kColor[i % 5][2], (uint8_t) (on ? 242 : 64) };
+		const float s = std::min( rw, rh ) * 0.62f, cx = x + rw / 2, cy = y + rh / 2;
+		if( i % 5 == 2 )
+		{
+			const float a[2] = { cx - s/2, cy - s/2 }, b[2] = { cx + s/2, cy - s/2 }, c[2] = { cx + s/2, cy + s/2 }, d[2] = { cx - s/2, cy + s/2 };
+			AddTri( v, a, b, c, col );
+			AddTri( v, a, c, d, col );
+			continue;
+		}
+		float pt[7][2];
+		for( int k = 0; k < 7; ++k )
+		{
+			float ax = kArrow[k][0], ay = kArrow[k][1];
+			for( int r = 0; r < kRot[i % 5]; ++r ) { const float t = ax; ax = -ay; ay = t; }	// 90 degrees clockwise (y down)
+			pt[k][0] = cx + ax * s; pt[k][1] = cy + ay * s;
+		}
+		AddTri( v, pt[0], pt[1], pt[6], col );			// head
+		AddTri( v, pt[2], pt[3], pt[4], col );			// shaft
+		AddTri( v, pt[2], pt[4], pt[5], col );
+	}
+
+	// Window-pixel projection, no texture, plain alpha blend, no depth.
+	glViewport( 0, 0, w, h );
+	RageMatrix proj, ident;
+	RageMatrixIdentity( &proj );
+	RageMatrixIdentity( &ident );
+	proj.m[0][0] = 2.0f / w; proj.m[1][1] = -2.0f / h;
+	proj.m[3][0] = -1.0f; proj.m[3][1] = 1.0f;
+	g.UF( U_PROJ, &proj.m[0][0], 16 );
+	g.UF( U_MODELVIEW, &ident.m[0][0], 16 );
+	g.UF( U_TEXMATRIX, &ident.m[0][0], 16 );
+	g.U1i( U_LIGHTING, 0 );
+	g.U1i( U_SPHERE0, 0 );
+	g.U1i( U_SPHERE1, 0 );
+	g.U1i( U_TEXON0, 0 );
+	g.U1i( U_TEXON1, 0 );
+	g.U1i( U_ALPHATEST, 0 );
+	if( g.curBlend != BLEND_NORMAL ) { g.curBlend = BLEND_NORMAL; ApplyBlend( BLEND_NORMAL ); }
+	if( g.curDepthTest != 0 ) { g.curDepthTest = 0; glDisable( GL_DEPTH_TEST ); }
+	if( g.curCull != 0 ) { g.curCull = 0; glDisable( GL_CULL_FACE ); }
+	g.PutVerts( &v[0], (GLsizeiptr) v.size() * sizeof(GVert) );
+	glDrawArrays( GL_TRIANGLES, 0, (GLsizei) v.size() );
+}
+
 void RageDisplay_GLES3::EndFrame()
 {
+	{
+		int w = 0, h = 0;
+		if( m->pWind->GetSurfaceSize( w, h ) && w > 0 && h > 0 )
+			DrawPadOverlay( *m, w, h );
+	}
+
 	// Work time (for the FPS log and the performance hint): from the end of the
 	// last frame's buffer wait to here.
 	static RageTimer s_AfterSwap;

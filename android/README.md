@@ -65,7 +65,13 @@ game draws an exact 16:9 area (1920x1080) centred in the 2404x1080 window
 (`LowLevelWindow_Android::GameRect`), side strips free for touch pads - same idea as the iPad.
 The aspect is set right after PrefsManager loads (`ApplyAndroidScreenShape` in StepMania.cpp)
 because the theme caches SCREEN_WIDTH etc. when it loads, before the video mode exists.
-Open: videos (FFmpeg for the NDK), on-screen pads, portrait layout.
+**Videos (same day):** `android/build-ffmpeg.sh` (FFmpeg 5.1, `--enable-pic`, run once, ~3 min);
+the app links with `-Bsymbolic`. Movies come out RGBA (an Android-only entry in
+`MovieTexture_FFMpeg.h`): BGRA frames were converted pixel by pixel, 10-12 ms per 720p frame,
+now ~4 ms. **On-screen pads:** five plates + arrows (iPad look) along the bottom, lifted off the
+edge (Home gesture), lit while touched; the shell owns the layout (`PanelRect` in main.cpp) and the
+renderer draws it from `RIO_Android_GetPanels`. They cover the bottom of the game for now.
+Open: pads placement (side strips / portrait), layouts like the iPad's, P2 / Back buttons.
 
 **Speed (2026-12-02, later):** the "~10 ms of work" was mostly the meter. Reading the EGL
 surface size right after the swap waits for a free buffer (= the vsync wait, ~7 ms); the work

@@ -36,6 +36,12 @@ const char *RIO_Android_GetDataDir( void );
  * window (home screen, recents, screen off). Returns 1 if it waited. */
 int RIO_Android_WaitWhileInactive( void );
 
+/* The on-screen pads, for drawing: fills up to iMax rectangles (x, y, w, h in
+ * pixels, origin top-left) for a window of iWidth x iHeight, and whether a
+ * finger is on each. Returns the number of panels. The shell owns the layout
+ * so drawing and touch always agree. */
+int RIO_Android_GetPanels( int iWidth, int iHeight, float *pRects, int *pLit, int iMax );
+
 /* Open a URL in the browser. */
 int RIO_Android_OpenURL( const char *szUrl );
 

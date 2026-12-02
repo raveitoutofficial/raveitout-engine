@@ -21,6 +21,7 @@
 #include <android_native_app_glue.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <condition_variable>
@@ -123,13 +124,31 @@ Finger *FindFinger(int32_t id, bool create) {
     return nullptr;
 }
 
+// The pads: a row of five along the bottom (DownLeft, UpLeft, Center, UpRight,
+// DownRight), a fifth of the screen tall, lifted off the bottom edge - a finger
+// sliding up from there is Android's Home gesture. The engine draws them from
+// the same rectangles (RIO_Android_GetPanels).
+struct Rect { float x, y, w, h; };
+Rect PanelRect(int i, int w, int h) {
+    const float gap = h * 0.012f, lift = h * 0.04f;
+    const float ph = h * 0.20f, pw = (w - gap * (kPanels + 1)) / kPanels;
+    return Rect{gap + i * (pw + gap), h - lift - ph, pw, ph};
+}
+
 int PanelAt(float x, float y, int w, int h) {
-    if (w <= 0 || h <= 0 || y < h - h / 5) return -1;
+    if (w <= 0 || h <= 0) return -1;
+    // Generous hit area: the whole band (gaps included) down to the bottom edge.
+    const Rect r0 = PanelRect(0, w, h);
+    if (y < r0.y) return -1;
     return std::clamp(int(x / (float(w) / kPanels)), 0, kPanels - 1);
 }
 
+std::atomic<int> g_PanelFingers[kPanels];   // fingers on each panel (drawing)
+
 void SetFingerPanel(Finger &f, int panel, double t) {
     if (panel == f.panel) return;
+    if (f.panel >= 0) --g_PanelFingers[f.panel];
+    if (panel >= 0) ++g_PanelFingers[panel];
     if (f.panel >= 0) RIO_Android_PanelEvent(f.panel, 0, t);
     if (panel >= 0) RIO_Android_PanelEvent(panel, 1, t);
     f.panel = panel;
@@ -256,6 +275,17 @@ extern "C" int RIO_Android_WaitWhileInactive(void) {
     if (ActiveLocked() || g_bQuit) return 0;
     g_Changed.wait(l, [] { return ActiveLocked() || g_bQuit; });
     return 1;
+}
+
+extern "C" int RIO_Android_GetPanels(int w, int h, float *pRects, int *pLit, int iMax) {
+    const int n = std::min(iMax, kPanels);
+    for (int i = 0; i < n; ++i) {
+        const Rect r = PanelRect(i, w, h);
+        pRects[i * 4 + 0] = r.x; pRects[i * 4 + 1] = r.y;
+        pRects[i * 4 + 2] = r.w; pRects[i * 4 + 3] = r.h;
+        pLit[i] = g_PanelFingers[i].load() > 0;
+    }
+    return n;
 }
 
 extern "C" int RIO_Android_OpenURL(const char *) { return 0; }   // TODO: Intent via JNI
