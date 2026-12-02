@@ -27,7 +27,7 @@
 #include "ArchHooks/ArchHooks_Unix.h"
 #include "LowLevelWindow/LowLevelWindow_Android.h"
 #define DEFAULT_INPUT_DRIVER_LIST "Android"
-#define DEFAULT_MOVIE_DRIVER_LIST "Null"
+#define DEFAULT_MOVIE_DRIVER_LIST "FFMpeg,Null"
 #define DEFAULT_SOUND_DRIVER_LIST "AAudio,Null"
 
 #elif defined(MACOSX)

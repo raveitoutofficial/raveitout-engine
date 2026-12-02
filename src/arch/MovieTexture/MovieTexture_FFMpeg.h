@@ -182,6 +182,22 @@ static struct AVPixelFormat_t
 		true,
 		PixelFormatYCbCr_YUYV422,
 	},
+#if defined(RIO_ANDROID)
+	/* RageDisplay_GLES3 only takes RGBA8 (bytes R,G,B,A); without this entry
+	 * every video frame came out BGRA and was converted pixel by pixel on the
+	 * game thread (~10 ms per 720p frame on the Pixel). */
+	{
+		32,
+		{ 0xFF000000,
+		  0x00FF0000,
+		  0x0000FF00,
+		  0x000000FF },
+		avcodec::AV_PIX_FMT_RGBA,
+		true,
+		true,
+		PixelFormatYCbCr_Invalid,
+	},
+#endif
 	{
 		32,
 		{ 0x0000FF00,

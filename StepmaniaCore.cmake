@@ -333,9 +333,23 @@ elseif(SM_IOS)
   set(WITH_CRASH_HANDLER FALSE)
   set(CMAKE_OSX_ARCHITECTURES "arm64")
 elseif(SM_ANDROID)
-  # First pass: no videos (FFmpeg for the NDK comes later), no crash handler,
-  # no libusb, bundled zlib/jpeg/png/mad/ogg/vorbis/pcre.
-  set(HAS_FFMPEG FALSE)
+  # Videos: FFmpeg 5.1 prebuilt for the NDK by android/build-ffmpeg.sh (as iOS).
+  # No crash handler, no libusb, bundled zlib/jpeg/png/mad/ogg/vorbis/pcre.
+  set(SM_ANDROID_FFMPEG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Build/android-ffmpeg/dest")
+  if(WITH_FFMPEG AND EXISTS "${SM_ANDROID_FFMPEG_DIR}/lib/libavcodec.a")
+    set(HAS_FFMPEG TRUE)
+    set(SM_FFMPEG_LIB "${SM_ANDROID_FFMPEG_DIR}/lib")
+    set(SM_FFMPEG_SRC_DIR "${SM_ANDROID_FFMPEG_DIR}/include")
+    set(SM_FFMPEG_ROOT "${SM_ANDROID_FFMPEG_DIR}/include")
+    add_custom_target("ffmpeg")
+  else()
+    set(HAS_FFMPEG FALSE)
+  endif()
+  # android/build-engine.sh re-configures until this is 1 (FFmpeg built later).
+  set(HAS_FFMPEG_ANDROID ${HAS_FFMPEG} CACHE INTERNAL "")
+  if(HAS_FFMPEG)
+    set(HAS_FFMPEG_ANDROID 1 CACHE INTERNAL "")
+  endif()
   set(SYSTEM_PCRE_FOUND FALSE)
   set(WITH_CRASH_HANDLER FALSE)
   set(HAS_X11 FALSE)
