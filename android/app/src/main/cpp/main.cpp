@@ -183,8 +183,10 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
     // Two full-height pads, one per thumb, both playing player 1 (screen
     // panels 5-9 press the same game panels as 0-4, see EnginePanel).
     case k1PSplit: {
-        const float g = std::min(Hb - gap * 2 - 12 * dp, W / 2 - gap * 3);
-        pad(0, gap, g); pad(5, W - gap - g, g); return 10;
+        // 88% of the full height and a little in from the edges: the thumbs
+        // don't have to reach as far for the top-inner arrows.
+        const float g = std::min(Hb - gap * 2 - 12 * dp, W / 2 - gap * 3) * 0.88f;
+        pad(0, gap * 3, g); pad(5, W - gap * 3 - g, g); return 10;
     }
     case k2PRow: row(0, gap, W / 2 - gap * 3); row(5, W / 2 + gap * 3, W - gap); return 10;
     default: {
