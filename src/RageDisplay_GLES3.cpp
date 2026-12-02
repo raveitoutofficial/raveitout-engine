@@ -605,6 +605,7 @@ bool RageDisplay_GLES3::BeginFrame()
 	glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 	int gx, gy, gw, gh;
 	LowLevelWindow_Android::GameRect( w, h, gx, gy, gw, gh );
+	gy = h - gy - gh;	// GameRect is top-down, GL is bottom-up
 	m->viewX = gx; m->viewY = gy; m->viewW = gw; m->viewH = gh;
 	glViewport( gx, gy, gw, gh );
 	return RageDisplay::BeginFrame();

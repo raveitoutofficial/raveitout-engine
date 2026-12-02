@@ -25,6 +25,15 @@ int RIO_Android_WindowGeneration( void );
 /* Current window size in pixels (0x0 if there is no window). */
 void RIO_Android_GetWindowSize( int *pWidth, int *pHeight );
 
+/* Pixels at the top of the window the camera cutout covers (portrait), so the
+ * game can sit below it. Set by the Java activity from the window insets. */
+int RIO_Android_GetTopInset( void );
+
+/* Where the game's 16:9 picture goes in a window of w x h (origin top-left):
+ * centred in landscape, at the top (below the camera) in portrait. One rule for
+ * the engine (LowLevelWindow_Android::GameRect) and the shell's pad layouts. */
+void RIO_Android_GameRect( int w, int h, int *pX, int *pY, int *pW, int *pH );
+
 /* Display refresh rate in Hz (120 on the Pixel 10 Pro XL). */
 int RIO_Android_GetRefreshRate( void );
 

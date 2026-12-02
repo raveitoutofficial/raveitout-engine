@@ -72,12 +72,30 @@ void LowLevelWindow_Android::DestroySurface()
 
 void LowLevelWindow_Android::GameRect( int w, int h, int &x, int &y, int &gw, int &gh )
 {
-	const float kMaxAspect = 16.0f / 9.0f;
+	// Always exactly 16:9 (the theme is laid out once, at 16:9). Wider than
+	// that (a phone in landscape): full height, centred, with strips at the
+	// sides. Taller (portrait): full width at the top, just below the camera
+	// cutout, and the rest of the screen below it is for the pads.
+	const float kAspect = 16.0f / 9.0f;
 	gw = w; gh = h;
-	if( h > 0 && float(w) / h > kMaxAspect )
-		gw = int( h * kMaxAspect + 0.5f );
-	x = (w - gw) / 2;
-	y = (h - gh) / 2;
+	x = y = 0;
+	if( w <= 0 || h <= 0 )
+		return;
+	if( float(w) / h > kAspect )
+	{
+		gw = int( h * kAspect + 0.5f );
+		x = (w - gw) / 2;
+	}
+	else
+	{
+		gh = int( w / kAspect + 0.5f );
+		y = std::min( std::max( RIO_Android_GetTopInset(), 0 ), h - gh );
+	}
+}
+
+extern "C" void RIO_Android_GameRect( int w, int h, int *pX, int *pY, int *pW, int *pH )
+{
+	LowLevelWindow_Android::GameRect( w, h, *pX, *pY, *pW, *pH );
 }
 
 RString LowLevelWindow_Android::TryVideoMode( const VideoModeParams &p, bool &bNewDeviceOut )

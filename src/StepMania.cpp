@@ -1050,7 +1050,7 @@ static void ApplyAndroidScreenShape()
 	LowLevelWindow_Android::GameRect( ww, wh, x, y, w, h );
 	if( w <= 0 || h <= 0 )
 		return;
-	PREFSMAN->m_fDisplayAspectRatio.Set( float(w) / float(h) );
+	PREFSMAN->m_fDisplayAspectRatio.Set( 16.0f / 9.0f );	// w x h is 16:9 give or take a rounded pixel
 	PREFSMAN->m_iDisplayWidth.Set( w );
 	PREFSMAN->m_iDisplayHeight.Set( h );
 	LOG->Info( "Android: game area %dx%d in a %dx%d window, aspect %.4f", w, h, ww, wh, float(w) / float(h) );

@@ -7,7 +7,8 @@
 //    peeks the bars in; leaving takes a second swipe
 //  - no Back-gesture swipes from the left/right edges over the pad row
 //  - the pad-layout message and the Back / Operator menu (the shell's two
-//    buttons, top right, call showMessage / showKeysMenu)
+//    buttons call showMessage / showKeysMenu)
+//  - the camera cutout's height, so in portrait the game sits below it
 package io.github.raveitoutofficial.raveitout;
 
 import android.app.AlertDialog;
@@ -30,6 +31,9 @@ public class RaveItOutActivity extends NativeActivity {
     // Keys the pads don't have (AndroidBridge.h): 10 Back P1, 11 Back P2, 12 Operator.
     private static final int KEY_BACK_P1 = 10, KEY_BACK_P2 = 11, KEY_OPERATOR = 12;
     private native void nativeKey(int key);
+    // How far the camera cutout reaches down from the top (portrait): the game
+    // picture goes below it.
+    private native void nativeInsets(int top);
 
     // Called by the shell (cpp/main.cpp) from its own thread.
     @SuppressWarnings("unused")
@@ -54,6 +58,10 @@ public class RaveItOutActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         final View decor = getWindow().getDecorView();
         decor.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> excludePadRow(v));
+        decor.setOnApplyWindowInsetsListener((v, insets) -> {
+            nativeInsets(insets.getInsets(WindowInsets.Type.displayCutout()).top);
+            return v.onApplyWindowInsets(insets);
+        });
         hideSystemBars();
     }
 
@@ -72,14 +80,15 @@ public class RaveItOutActivity extends NativeActivity {
         c.hide(WindowInsets.Type.systemBars());
     }
 
-    // The pad band (every layout's pads lie inside it; see ComputePanels() in
-    // cpp/main.cpp: the bottom ~26% of the height, lifted off the edge). Android
-    // honours at most 200 dp of exclusion per side edge; this is ~100 dp. The
+    // The lower part of the screen, where the pads are (see ComputePanels() in
+    // cpp/main.cpp), in either orientation. Android honours at most 200 dp of
+    // exclusion per side edge, so it's the bottom 200 dp above the lift. The
     // bottom-edge Home gesture can't be excluded - that's what immersive mode is for.
     private void excludePadRow(View v) {
         final int w = v.getWidth(), h = v.getHeight();
         if (w <= 0 || h <= 0) return;
-        final int top = (int) (h * 0.72f), bottom = (int) (h - h * 0.04f);
+        final int bottom = (int) (h - h * 0.04f);
+        final int top = Math.max(0, bottom - (int) (200 * getResources().getDisplayMetrics().density));
         v.setSystemGestureExclusionRects(Arrays.asList(new Rect(0, top, w, bottom)));
     }
 }

@@ -24,6 +24,7 @@
 #include <android_native_app_glue.h>
 #include <unistd.h>
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -145,18 +146,21 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
     // The strip under the 16:9 game picture; if there is hardly any (a wide
     // phone in landscape: the game fills the height), the pads cover the
     // bottom of the game instead.
-    float gh = H;
-    if (W / H < 16.0f / 9.0f) gh = W * 9.0f / 16.0f;
-    float strip = H - ((H - gh) / 2 + gh);
+    int gx, gy, gw, gh;
+    RIO_Android_GameRect(int(W), int(H), &gx, &gy, &gw, &gh);
+    float strip = H - (gy + gh);
     const bool cover = strip < H * 0.18f;
+    const bool portrait = H > W;
     if (cover) strip = H * 0.26f;
     // Off the bottom edge: a swipe up from there is the Home gesture.
     const float lift = std::max(30 * dp, H * 0.06f);
     const float Hb = H - lift + gap;
     strip -= lift - gap;
-    auto row = [&](int first, float x0, float x1) {
-        const float w = (x1 - x0 - gap * 4) / 5, h = std::min(strip, w * 1.6f + gap);
-        for (int i = 0; i < 5; ++i) out[first + i] = Rect{x0 + i * (w + gap), Hb - h, w, h - gap};
+    // A row of five; returns its height. bottom = where its bottom gap ends.
+    auto row = [&](int first, float x0, float x1, float bottom, float maxH) {
+        const float w = (x1 - x0 - gap * 4) / 5, h = std::min(maxH, w * 1.6f + gap);
+        for (int i = 0; i < 5; ++i) out[first + i] = Rect{x0 + i * (w + gap), bottom - h, w, h - gap};
+        return h;
     };
     // Like the real pad: tall corner arrows (277 x 337 mm), a smaller centre square.
     auto pad = [&](int first, float x0, float size) {
@@ -171,7 +175,7 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
         out[first + 4] = Rect{xr, yb, cw, ch};                                    // DownRight
     };
     switch (layout) {
-    case k1PRow: row(0, gap, W - gap); return 5;
+    case k1PRow: row(0, gap, W - gap, Hb, strip); return 5;
     // Pad-shaped layouts: in the strip on the iPad. On a phone in landscape
     // the strip is only a band over the game, and a pad squeezed into it would
     // be ~2 cm - make them half the screen tall instead: 1P in the middle, 2P
@@ -185,10 +189,17 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
     case k1PSplit: {
         // 88% of the full height and a little in from the edges: the thumbs
         // don't have to reach as far for the top-inner arrows.
-        const float g = std::min(Hb - gap * 2 - 12 * dp, W / 2 - gap * 3) * 0.88f;
+        float g = std::min(Hb - gap * 2 - 12 * dp, W / 2 - gap * 3) * 0.88f;
+        if (!cover) g = std::min(g, strip - gap * 2);   // portrait: under the game
         pad(0, gap * 3, g); pad(5, W - gap * 3 - g, g); return 10;
     }
-    case k2PRow: row(0, gap, W / 2 - gap * 3); row(5, W / 2 + gap * 3, W - gap); return 10;
+    case k2PRow:
+        if (portrait) {   // ten across a phone's width would be ~6 mm each: P2's row above P1's
+            const float h = row(0, gap, W - gap, Hb, strip / 2);
+            row(5, gap, W - gap, Hb - h, strip / 2);
+            return 10;
+        }
+        row(0, gap, W / 2 - gap * 3, Hb, strip); row(5, W / 2 + gap * 3, W - gap, Hb, strip); return 10;
     default: {
         if (cover) {
             const float g = std::min(H * 0.5f, W / 2 - gap * 3);
@@ -207,9 +218,16 @@ enum { kButtonSwitch, kButtonMenu, kNumButtons };
 Rect ButtonRect(int b, float W, float H) {
     const float dp = g_fDp, size = 56 * dp, m = 12 * dp;
     const float side = W / H > 16.0f / 9.0f ? (W - H * 16.0f / 9.0f) / 2 : 0;
-    if (g_iLayout == k1PSplit) {   // the pads fill both sides: top middle, between them
+    if (g_iLayout == k1PSplit && H <= W) {   // the pads fill both sides: top middle, between them
         Rect r{W / 2 + 4 * dp, m, size, size};
         if (b == kButtonMenu) r.x = W / 2 - 4 * dp - size;
+        return r;
+    }
+    if (H > W) {   // portrait: just under the game picture, on the right
+        int gx, gy, gw, gh;
+        RIO_Android_GameRect(int(W), int(H), &gx, &gy, &gw, &gh);
+        Rect r{W - size - m, gy + gh + m, size, size};
+        if (b == kButtonMenu) r.x -= size + 8 * dp;
         return r;
     }
     if (side >= size + m) {
@@ -282,9 +300,11 @@ void SetFingerPanels(Finger &f, unsigned mask, double t) {
     f.mask = mask;
 }
 
+void PanEnd(int32_t id, float x, float y, double t, bool cancelled);
+
 void ReleaseFinger(Finger &f, double t) {
     SetFingerPanels(f, 0, t);
-    if (f.menu) RIO_Android_MenuEvent(2, 0, t);
+    if (f.menu) PanEnd(f.id, NAN, NAN, t, true);
     if (f.button >= 0) --g_ButtonFingers[f.button];
     f = Finger{};
 }
@@ -297,6 +317,125 @@ double NowSeconds() {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+// ---- menu gestures (a port of the iPad's) ---------------------------------
+// Touches off the pads steer the menus: swipe sideways to turn the song wheel
+// (finger left = DownRight = next, like a carousel), a fast flick keeps it
+// going a few more and slows down, swipe up/down = next/previous song group
+// (UpRight / UpLeft, once per swipe), tap = Center. The engine ignores menu
+// presses during gameplay. Distances in dp (the iPad's points).
+constexpr float kSwipeStep = 70, kGroupSwipe = 60, kAxisDecide = 18;
+
+// A short press, held ~40 ms like a foot on a panel: the song wheel only moves
+// if the button is still down when the game reads it.
+void MenuTap(int panel) {
+    RIO_Android_MenuEvent(panel, 1, NowSeconds());
+    std::thread([panel] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        RIO_Android_MenuEvent(panel, 0, NowSeconds());
+    }).detach();
+}
+
+// Wheel steps aren't a queue: g_iPending is a net count (+ next, - previous),
+// so back-and-forth cancels out and the wheel never lags more than two songs
+// behind the finger. After the finger lifts only a flick carries on, each step
+// a little later than the last (g_iCoast). The menu thread presses them.
+std::mutex g_MenuLock;
+std::condition_variable g_MenuCv;
+int g_iPending = 0, g_iCoast = -1;   // guarded by g_MenuLock
+
+void MenuThread() {
+    std::unique_lock<std::mutex> l(g_MenuLock);
+    for (;;) {
+        g_MenuCv.wait(l, [] { return g_iPending != 0; });
+        while (g_iPending != 0) {
+            const int panel = g_iPending > 0 ? 4 : 0;   // DownRight = next, DownLeft = previous
+            g_iPending += g_iPending > 0 ? -1 : 1;
+            double delay = 0.070;
+            if (g_iCoast >= 0) delay += 0.030 * g_iCoast++;
+            l.unlock();
+            RIO_Android_MenuEvent(panel, 1, NowSeconds());
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            RIO_Android_MenuEvent(panel, 0, NowSeconds());
+            std::this_thread::sleep_for(std::chrono::duration<double>(delay - 0.040));
+            l.lock();
+        }
+        g_iCoast = -1;
+    }
+}
+
+void MenuStep(int dir) {
+    std::lock_guard<std::mutex> l(g_MenuLock);
+    g_iPending = std::clamp(g_iPending + dir, -2, 2);
+    g_MenuCv.notify_all();
+}
+
+// The one finger steering the menus (the first off-pad touch).
+struct Pan {
+    int32_t id = -1;
+    float x0 = 0, y0 = 0, lastX = 0;
+    double lastT = 0;
+    float vx = 0;        // dp/s, smoothed
+    int axis = 0;        // 0 undecided, 1 sideways (wheel), 2 up/down (group)
+    int steps = 0;       // wheel steps sent during this swipe
+    bool groupSent = false;
+} g_Pan;
+
+void PanBegin(int32_t id, float x, float y, double t) {
+    if (g_Pan.id != -1) return;
+    g_Pan = Pan{};
+    g_Pan.id = id; g_Pan.x0 = g_Pan.lastX = x; g_Pan.y0 = y; g_Pan.lastT = t;
+    std::lock_guard<std::mutex> l(g_MenuLock);
+    g_iPending = 0;   // a new touch stops any coasting
+    g_iCoast = -1;
+}
+
+void PanMove(int32_t id, float x, float y, double t) {
+    if (id != g_Pan.id) return;
+    const float dp = g_fDp, dx = (x - g_Pan.x0) / dp, dy = (y - g_Pan.y0) / dp;
+    const double dt = t - g_Pan.lastT;
+    if (dt > 0.001) {
+        const float v = (x - g_Pan.lastX) / dp / float(dt);
+        g_Pan.vx = dt > 0.1 ? v : g_Pan.vx * 0.5f + v * 0.5f;
+        g_Pan.lastX = x; g_Pan.lastT = t;
+    }
+    if (g_Pan.axis == 0 && std::hypot(dx, dy) >= kAxisDecide)
+        g_Pan.axis = std::fabs(dy) > std::fabs(dx) ? 2 : 1;
+    if (g_Pan.axis == 2) {
+        if (!g_Pan.groupSent && std::fabs(dy) >= kGroupSwipe) {
+            g_Pan.groupSent = true;
+            MenuTap(dy < 0 ? 3 : 1);   // up = UpRight, down = UpLeft
+        }
+    } else if (g_Pan.axis == 1) {
+        const int steps = int(-dx / kSwipeStep);
+        for (; g_Pan.steps < steps; ++g_Pan.steps) MenuStep(+1);
+        for (; g_Pan.steps > steps; --g_Pan.steps) MenuStep(-1);
+    }
+}
+
+// x/y NAN = the touch was taken away (cancel, layout change, rotation).
+void PanEnd(int32_t id, float x, float y, double t, bool cancelled) {
+    if (id != g_Pan.id) return;
+    if (!std::isnan(x)) PanMove(id, x, y, t);
+    const Pan p = g_Pan;
+    g_Pan = Pan{};
+    if (p.axis == 0) {
+        if (!cancelled) MenuTap(2);   // a tap: Center
+        return;
+    }
+    if (p.axis != 1) return;
+    // Only the finger's last direction counts. A flick coasts a few songs and
+    // slows down; a slow release just finishes the step in progress.
+    const float v = (t - p.lastT > 0.1) ? 0 : -p.vx;   // + = toward next
+    const int dir = v > 0 ? 1 : -1;
+    const int extra = cancelled ? 0 : std::min(6, int(std::fabs(v) / 1000));
+    std::lock_guard<std::mutex> l(g_MenuLock);
+    if (extra > 0) g_iPending = dir * extra;
+    else if (g_iPending * dir < 0 || std::fabs(v) < 150) g_iPending = 0;
+    else g_iPending = dir * std::min(1, std::abs(g_iPending));
+    g_iCoast = 0;
+    g_MenuCv.notify_all();
 }
 
 // A short press of a cabinet key (Back P1 / Back P2 / Operator), like tapping
@@ -369,6 +508,11 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
     if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION || !app->window) return 0;
 
     const int w = ANativeWindow_getWidth(app->window), h = ANativeWindow_getHeight(app->window);
+    static int s_iLastW = 0, s_iLastH = 0;
+    if (w != s_iLastW || h != s_iLastH) {   // rotated: the fingers no longer match the pads
+        if (s_iLastW) ReleaseAll(t);
+        s_iLastW = w; s_iLastH = h;
+    }
     const int32_t raw = AMotionEvent_getAction(event);
     const int action = raw & AMOTION_EVENT_ACTION_MASK;
     const size_t idx = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
@@ -385,13 +529,15 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
         if (f->button >= 0) break;   // acts on release, like a button
         const unsigned mask = PanelsAt(x, y, ContactRadius(event, idx), w, h);
         if (mask) SetFingerPanels(*f, mask, t);
-        else { f->menu = true; RIO_Android_MenuEvent(2, 1, t); }
+        else { f->menu = true; PanBegin(f->id, x, y, t); }
         break;
     }
     case AMOTION_EVENT_ACTION_MOVE:
         for (size_t p = 0; p < AMotionEvent_getPointerCount(event); ++p) {
             Finger *f = FindFinger(AMotionEvent_getPointerId(event, p), false);
-            if (f && !f->menu && f->button < 0)
+            if (f && f->menu)
+                PanMove(f->id, AMotionEvent_getX(event, p), AMotionEvent_getY(event, p), t);
+            else if (f && f->button < 0)
                 SetFingerPanels(*f, PanelsAt(AMotionEvent_getX(event, p), AMotionEvent_getY(event, p),
                                              ContactRadius(event, p), w, h), t);
         }
@@ -400,8 +546,9 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
     case AMOTION_EVENT_ACTION_POINTER_UP:
         if (Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), false)) {
             const int b = f->button;
-            const bool inside = b >= 0 &&
-                ButtonRect(b, w, h).Contains(AMotionEvent_getX(event, idx), AMotionEvent_getY(event, idx));
+            const float x = AMotionEvent_getX(event, idx), y = AMotionEvent_getY(event, idx);
+            const bool inside = b >= 0 && ButtonRect(b, w, h).Contains(x, y);
+            if (f->menu) { PanEnd(f->id, x, y, t, false); f->menu = false; }
             ReleaseFinger(*f, t);
             if (inside && b == kButtonSwitch) NextLayout(t);
             else if (inside && b == kButtonMenu) CallActivity("showKeysMenu", "()V");
@@ -417,6 +564,20 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
 // ---- lifecycle --------------------------------------------------------------
 void HandleCmd(android_app *app, int32_t cmd) {
     std::unique_lock<std::mutex> l(g_Lock);
+    // After an install Android starts a second activity while the first is
+    // still shutting down, and the old one's PAUSE / TERM_WINDOW arrive after
+    // the new one took over. They must not touch the new one's state (that was
+    // the black screen after installs: the new window was cleared and the game
+    // waited forever). The old one only has to wait for the game to let go of
+    // its window.
+    if (app != g_pApp) {
+        if (cmd == APP_CMD_TERM_WINDOW) {
+            const int cur = g_iGeneration;
+            g_Changed.wait_for(l, std::chrono::seconds(2), [&] { return g_iGameHolds == cur || g_iGameHolds == 0; });
+            LOGI("old activity's window released");
+        }
+        return;
+    }
     switch (cmd) {
     case APP_CMD_INIT_WINDOW:
         g_pWindow = app->window;
@@ -470,6 +631,13 @@ extern "C" void RIO_Android_GetWindowSize(int *pWidth, int *pHeight) {
     g_Changed.wait_for(l, std::chrono::seconds(5), [] { return g_pWindow != nullptr || g_bQuit; });
     *pWidth = g_pWindow ? ANativeWindow_getWidth(g_pWindow) : 0;
     *pHeight = g_pWindow ? ANativeWindow_getHeight(g_pWindow) : 0;
+}
+
+std::atomic<int> g_iTopInset{0};
+extern "C" int RIO_Android_GetTopInset(void) { return g_iTopInset; }
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_raveitoutofficial_raveitout_RaveItOutActivity_nativeInsets(JNIEnv *, jobject, jint top) {
+    g_iTopInset = top;
 }
 
 extern "C" int RIO_Android_GetRefreshRate(void) { return 120; }   // Pixel 10 Pro XL panel max
@@ -534,6 +702,7 @@ void android_main(android_app *app) {
         for (int sig : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) signal(sig, CrashSignal);
         LOGI("Rave It Out (Android) starting; data dir %s", g_sDataDir.c_str());
         LoadLayout();
+        std::thread(MenuThread).detach();
         std::thread game(GameThread);
         game.detach();   // sm_main exits the process itself on quit
     } else {
@@ -548,9 +717,11 @@ void android_main(android_app *app) {
     }
     {
         std::lock_guard<std::mutex> l(g_Lock);
-        if (g_pApp == app) g_pApp = nullptr;
-        g_pWindow = nullptr;
-        g_bResumed = g_bFocused = false;
+        if (g_pApp == app) {   // not when a newer activity has taken over
+            g_pApp = nullptr;
+            g_pWindow = nullptr;
+            g_bResumed = g_bFocused = false;
+        }
     }
     g_Changed.notify_all();
 }
