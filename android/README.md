@@ -1,0 +1,78 @@
+# Rave It Out for Android (private side project)
+
+Branch `android-port` (worktree `~/Developer/RaveItOut/sm-rio-android`), cut from `ios-port` on
+2026-12-02 so it inherits the Metal-era renderer design, the touch/pad work, the carousel and the
+"engine as a library" CMake changes. Local only, like `ios-port`. Not for the Dec 31 release.
+
+**Target device:** Google Pixel 10 Pro XL — Tensor G5 (arm64-v8a), Imagination PowerVR GPU
+(OpenGL ES 3.2 + Vulkan), 1344×2992 LTPO panel at 1–120 Hz. Personal sideload over adb; no Play
+Store.
+
+## Toolchain (installed 2026-12-02)
+
+| Tool | Where |
+|---|---|
+| JDK 21 | `brew install openjdk@21` → `/opt/homebrew/opt/openjdk@21` |
+| Android SDK | `~/Library/Android/sdk` (cmdline-tools from `brew install --cask android-commandlinetools`) |
+| Platform / build-tools | `platforms;android-36`, `build-tools;36.1.0`, `platform-tools` (adb) |
+| NDK | `ndk;30.0.16248370` (r30) |
+| CMake | `cmake;3.31.6` (the engine's old CMake breaks on CMake 4) |
+| Gradle | wrapper 9.9.2, Android Gradle Plugin 9.5.3 |
+
+`source android/env.sh` sets `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_NDK_HOME` and puts adb on PATH.
+Android Studio isn't installed (disk is tight); add it later only for GPU/CPU profiling.
+
+## Phone setup (once)
+1. Settings → About phone → tap **Build number** 7 times (Developer options on).
+2. Developer options → **USB debugging** on (and **Wireless debugging** for cable-free installs:
+   `adb pair <ip:port>` then `adb connect <ip:port>`).
+3. Plug in, accept the "Allow USB debugging" prompt on the phone, check `adb devices`.
+
+## Build and run
+```
+android/build-and-run.sh            # debug APK → install → launch → logcat
+android/build-and-run.sh --release  # optimized build (debug-signed, sideload only)
+```
+
+## Plan
+
+### Step 1 — shell, first light (DONE: builds; not yet run on the phone)
+`app/src/main/cpp/main.cpp`: NativeActivity (no Java), EGL + OpenGL ES 3.2, 120 Hz requested via
+`ANativeWindow_setFrameRate`, five touch panels along the bottom, a sweeping bar to eyeball pacing,
+FPS + worst-frame and GPU strings in logcat (`adb logcat -s RaveItOut`).
+**Check on the phone:** GPU string, steady ~120 FPS, panels light per finger, rotation survives.
+
+### Step 2 — the engine on the phone, goal = RIO title screen
+1. CMake: `SM_ANDROID` when `CMAKE_SYSTEM_NAME` is Android (mirror `SM_IOS` in
+   `StepmaniaCore.cmake`, `src/CMakeData-*.cmake`, `src/CMakeLists.txt`). Engine builds as a
+   static library, linked into `libraveitout.so` by `app/src/main/cpp/CMakeLists.txt`.
+   FFmpeg off at first, no crash handler, no PIUIO/libusb, no X11/ALSA/Pulse.
+2. Arch layer (new files, `*_Android.cpp`):
+   - `ArchHooks_Android` (based on `ArchHooks_Unix`), dialogs → log.
+   - `LowLevelWindow_Android`: EGL on the NativeActivity window (code from step 1).
+   - `RageSoundDriver_AAudio`: low-latency exclusive stream, 48 kHz (AAudio is in the NDK; no
+     Oboe dependency needed at first).
+   - `InputHandler_Android`: touch → pump panels; reuse the layouts, contact-circle hit test,
+     swipe-the-wheel and gesture logic from `InputHandler_iOS.mm` (move the shared math into a
+     plain C++ file both use). Gamepads/keyboards via `AInputEvent` key events.
+   - Game loop on the `android_main` thread; pause rendering and audio on `APP_CMD_LOST_FOCUS`
+     / `TERM_WINDOW`, save on `APP_CMD_SAVE_STATE`.
+3. **Renderer: new `RageDisplay_GLES3`**, modeled on `RageDisplay_Metal` (same structure:
+   shader-based, no fixed function; GLSL ES 3.00 ports of its MSL shaders). Not the upstream
+   `RageDisplay_GLES2.cpp` — it's unfinished (24 TODOs) and still uses desktop GLEW.
+   Vulkan is a possible later step; GLES 3 is the fast path and the GPU handles it well.
+4. Files: game data (Themes, NoteSkins, Data, Announcers…) copied once to the app's external
+   files dir `/sdcard/Android/data/io.github.raveitoutofficial.raveitout/files/` with
+   `adb push` (APK assets are compressed and slow to read randomly). Songs and Save live there
+   too and are visible over USB file transfer — the Android version of the iPad's Documents.
+   Later: unpack from the APK on first run.
+
+### Step 3 — play a song
+Touch layouts for the 20:9 phone screen (portrait was best on iPhone; start there), audio
+latency + global offset tuning, then FFmpeg 5.1 built with the NDK (MediaCodec hwaccel later).
+
+### Notes
+- **Prior art:** StepMania AMX (SM 3.9, Android, `io.amx.stepmania`) — reference for touch play;
+  check its license before borrowing anything.
+- PIUIO over USB-OTG is possible on Android (USB host API) — later, not now.
+- GPL libmad etc. are fine for personal sideloading.
