@@ -53,7 +53,9 @@ FPS + worst-frame and GPU strings in logcat (`adb logcat -s RaveItOut`).
 default FHD+ resolution setting, not the panel's native 1344x2992); steady 119.9 FPS, worst
 frame 10–14 ms after the first second. Touch panels light per finger (user confirmed). Also
 runs over wireless adb (`build-and-run.sh` picks the Wi-Fi connection when both are listed,
-or set `ANDROID_SERIAL`). Rotation not checked yet.
+or set `ANDROID_SERIAL`). Rotation: the first turn drew at the old size (surface resizes a frame or two after
+CONFIG_CHANGED/WINDOW_RESIZED). Fixed by re-reading the EGL surface size every frame —
+**LowLevelWindow_Android must do the same.**
 
 ### Step 2 — the engine on the phone, goal = RIO title screen
 1. CMake: `SM_ANDROID` when `CMAKE_SYSTEM_NAME` is Android (mirror `SM_IOS` in

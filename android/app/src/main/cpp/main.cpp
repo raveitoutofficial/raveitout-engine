@@ -104,6 +104,19 @@ void DrawFrame(Engine &e) {
     e.worstFrame = std::max(e.worstFrame, now - e.lastFrame);
     e.lastFrame = now;
 
+    // Re-read the size every frame: after a rotation the surface is resized a
+    // frame or two AFTER APP_CMD_CONFIG_CHANGED / WINDOW_RESIZED arrive, so a
+    // size read at those events can still be the old orientation's.
+    int w = 0, h = 0;
+    eglQuerySurface(e.display, e.surface, EGL_WIDTH, &w);
+    eglQuerySurface(e.display, e.surface, EGL_HEIGHT, &h);
+    if (w != e.width || h != e.height) {
+        e.width = w;
+        e.height = h;
+        LOGI("surface now %dx%d", w, h);
+    }
+    glViewport(0, 0, e.width, e.height);
+
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.05f, 0.02f, 0.10f, 1);   // Miami night purple
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -165,14 +178,6 @@ void HandleCmd(android_app *app, int32_t cmd) {
         break;
     case APP_CMD_TERM_WINDOW:
         TermSurface(e);
-        break;
-    case APP_CMD_WINDOW_RESIZED:
-    case APP_CMD_CONFIG_CHANGED:
-        if (e.surface != EGL_NO_SURFACE) {
-            eglQuerySurface(e.display, e.surface, EGL_WIDTH, &e.width);
-            eglQuerySurface(e.display, e.surface, EGL_HEIGHT, &e.height);
-            LOGI("surface now %dx%d", e.width, e.height);
-        }
         break;
     case APP_CMD_GAINED_FOCUS: e.focused = true; break;
     case APP_CMD_LOST_FOCUS: e.focused = false; break;
