@@ -51,7 +51,9 @@ FPS + worst-frame and GPU strings in logcat (`adb logcat -s RaveItOut`).
 **Result on the Pixel 10 Pro XL** (Android 17, API 37, codename `mustang`, serial 57261FDCQ0046L):
 `PowerVR D-Series DXT-48-1536`, `OpenGL ES 3.2 build 26.1`; surface 1080x2404 (the phone's
 default FHD+ resolution setting, not the panel's native 1344x2992); steady 119.9 FPS, worst
-frame 11–14 ms after the first second. Still to check by hand: panels per finger, rotation.
+frame 10–14 ms after the first second. Touch panels light per finger (user confirmed). Also
+runs over wireless adb (`build-and-run.sh` picks the Wi-Fi connection when both are listed,
+or set `ANDROID_SERIAL`). Rotation not checked yet.
 
 ### Step 2 — the engine on the phone, goal = RIO title screen
 1. CMake: `SM_ANDROID` when `CMAKE_SYSTEM_NAME` is Android (mirror `SM_IOS` in
