@@ -27,6 +27,14 @@ Android Studio isn't installed (disk is tight); add it later only for GPU/CPU pr
 2. Developer options → **USB debugging** on (and **Wireless debugging** for cable-free installs:
    `adb pair <ip:port>` then `adb connect <ip:port>`).
 3. Plug in, accept the "Allow USB debugging" prompt on the phone, check `adb devices`.
+   If it stays "unauthorized" after tapping Allow: `adb kill-server; adb start-server`.
+
+### Wireless (no cable)
+Phone and Mac must be on the **same network** (same Wi-Fi, or both on the same hotspot).
+- Quick way (while plugged in once): `adb tcpip 5555`, then `adb connect <phone-ip>:5555` and unplug.
+  Phone IP: `adb shell ip -o -4 addr show wlan0`. Lasts until the phone reboots.
+- Permanent way: Developer options → **Wireless debugging** → *Pair device with pairing code*,
+  then `adb pair <ip:pair-port> <code>` and `adb connect <ip:port>` (port shown on that screen).
 
 ## Build and run
 ```
@@ -36,11 +44,14 @@ android/build-and-run.sh --release  # optimized build (debug-signed, sideload on
 
 ## Plan
 
-### Step 1 — shell, first light (DONE: builds; not yet run on the phone)
+### Step 1 — shell, first light (DONE, tested on the phone 2026-12-02)
 `app/src/main/cpp/main.cpp`: NativeActivity (no Java), EGL + OpenGL ES 3.2, 120 Hz requested via
 `ANativeWindow_setFrameRate`, five touch panels along the bottom, a sweeping bar to eyeball pacing,
 FPS + worst-frame and GPU strings in logcat (`adb logcat -s RaveItOut`).
-**Check on the phone:** GPU string, steady ~120 FPS, panels light per finger, rotation survives.
+**Result on the Pixel 10 Pro XL** (Android 17, API 37, codename `mustang`, serial 57261FDCQ0046L):
+`PowerVR D-Series DXT-48-1536`, `OpenGL ES 3.2 build 26.1`; surface 1080x2404 (the phone's
+default FHD+ resolution setting, not the panel's native 1344x2992); steady 119.9 FPS, worst
+frame 11–14 ms after the first second. Still to check by hand: panels per finger, rotation.
 
 ### Step 2 — the engine on the phone, goal = RIO title screen
 1. CMake: `SM_ANDROID` when `CMAKE_SYSTEM_NAME` is Android (mirror `SM_IOS` in
