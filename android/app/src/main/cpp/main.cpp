@@ -151,6 +151,7 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
     float strip = H - (gy + gh);
     const bool cover = strip < H * 0.18f;
     const bool portrait = H > W;
+    if (portrait) strip -= 80 * dp;   // the buttons' row under the game (ButtonRect)
     if (cover) strip = H * 0.26f;
     // Off the bottom edge: a swipe up from there is the Home gesture.
     const float lift = std::max(30 * dp, H * 0.06f);
@@ -189,8 +190,12 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
     case k1PSplit: {
         // 88% of the full height and a little in from the edges: the thumbs
         // don't have to reach as far for the top-inner arrows.
+        if (portrait) {   // only half the width each: no shrinking, just a gap
+            const float g = std::min(strip - gap * 2, W / 2 - gap * 1.5f);
+            pad(0, gap, g); pad(5, W - gap - g, g); return 10;
+        }
         float g = std::min(Hb - gap * 2 - 12 * dp, W / 2 - gap * 3) * 0.88f;
-        if (!cover) g = std::min(g, strip - gap * 2);   // portrait: under the game
+        if (!cover) g = std::min(g, strip - gap * 2);
         pad(0, gap * 3, g); pad(5, W - gap * 3 - g, g); return 10;
     }
     case k2PRow:
@@ -201,6 +206,13 @@ int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
         }
         row(0, gap, W / 2 - gap * 3, Hb, strip); row(5, W / 2 + gap * 3, W - gap, Hb, strip); return 10;
     default: {
+        if (portrait) {   // side by side they'd be half the width: P2's pad above P1's
+            const float g = std::min(strip / 2 - gap * 2, W - gap * 2);
+            pad(0, (W - g) / 2, g);
+            pad(5, (W - g) / 2, g);
+            for (int i = 5; i < 10; ++i) out[i].y -= g + gap * 2;
+            return 10;
+        }
         if (cover) {
             const float g = std::min(H * 0.5f, W / 2 - gap * 3);
             pad(0, gap, g); pad(5, W - gap - g, g); return 10;

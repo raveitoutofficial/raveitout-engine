@@ -156,5 +156,16 @@ The "..." button opens Back (Player 1), Back (Player 2) and Operator Menu (a Jav
 `nativeKey`). On a wide phone the buttons stack in the black strip right of the game; in Two
 thumbs they sit top middle, between the pads. The Back key now really works (it went through the
 panel call, which drops keys >= 10).
-Known: right after `adb install`, the app can come up black (game thread waiting on the glue
-pipe after Android relaunches the activity); `am force-stop` and start again.
+
+**Portrait + menu swipes (2026-12-02, evening; tested on the phone):** the app turns with the
+phone (`fullUser`: follows the rotation lock). The game is always exactly 16:9 -
+`LowLevelWindow_Android::GameRect`, shared with the shell as `RIO_Android_GameRect`: centred in
+landscape, at the top below the camera cutout in portrait (the cutout height comes from Java,
+`nativeInsets`). In portrait the buttons sit under the game, the pads at the bottom: 2P Row and
+2P Pads stack P2 above P1, Two thumbs uses half the width per pad. Menus: the iPad's gestures -
+swipe sideways = song wheel (70 dp a step, flick coasts and slows), up/down = setlist/group, tap =
+Center (`PanBegin`/`PanMove`/`PanEnd` + a menu thread in main.cpp). **Back** (gesture or button)
+is P1 Back: Android 13+ hands it to Java (`OnBackInvokedDispatcher`), where it used to close the
+app. **Black screen after `adb install` fixed:** the replaced activity's PAUSE/TERM_WINDOW came
+after the new one took over and cleared its window; events from a non-current activity are now
+ignored.

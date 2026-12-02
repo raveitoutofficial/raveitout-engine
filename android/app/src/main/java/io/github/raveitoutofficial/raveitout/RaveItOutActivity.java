@@ -14,11 +14,13 @@ package io.github.raveitoutofficial.raveitout;
 import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.Toast;
 
 import java.util.Arrays;
@@ -63,6 +65,18 @@ public class RaveItOutActivity extends NativeActivity {
             return v.onApplyWindowInsets(insets);
         });
         hideSystemBars();
+        // The Back gesture / button is P1's Back key in the game. Android 13+
+        // delivers Back here (not to the native key queue), and by default it
+        // would close the app.
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> nativeKey(KEY_BACK_P1));
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {   // Android 12 (no OnBackInvokedDispatcher)
+        nativeKey(KEY_BACK_P1);
     }
 
     @Override
