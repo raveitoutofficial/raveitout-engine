@@ -21,6 +21,15 @@
 #define DEFAULT_MOVIE_DRIVER_LIST "FFMpeg,Null"
 #define DEFAULT_SOUND_DRIVER_LIST "iOS,Null"
 
+#elif defined(RIO_ANDROID)
+// Android (android-port branch): touch panels, OpenGL ES 3, AAudio. Hooks are
+// ArchHooks_Unix with RIO_ANDROID tweaks.
+#include "ArchHooks/ArchHooks_Unix.h"
+#include "LowLevelWindow/LowLevelWindow_Android.h"
+#define DEFAULT_INPUT_DRIVER_LIST "Android"
+#define DEFAULT_MOVIE_DRIVER_LIST "Null"
+#define DEFAULT_SOUND_DRIVER_LIST "AAudio,Null"
+
 #elif defined(MACOSX)
 #include "ArchHooks/ArchHooks_MacOSX.h"
 #include "LoadingWindow/LoadingWindow_MacOSX.h"

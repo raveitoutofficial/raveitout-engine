@@ -58,6 +58,21 @@ CONFIG_CHANGED/WINDOW_RESIZED). Fixed by re-reading the EGL surface size every f
 **LowLevelWindow_Android must do the same.**
 
 ### Step 2 — the engine on the phone, goal = RIO title screen
+**Status 2026-12-02: the engine RUNS on the Pixel (Null renderer, black screen).** Theme, 10 songs
+(0.24 s), noteskins and courses load; AAudio opens exclusive/low-latency at 48 kHz with a
+192-frame buffer (~4 ms); ScreenOpening plays its music. Remaining: `RageDisplay_GLES3`.
+- Build: `android/build-engine.sh` (engine → `Build/android`, static libs), then gradle links
+  them whole-archive into `libraveitout.so`. `android/make-gamedata.sh` gathers data and
+  `adb push --sync`es it (444 MB first time, ~22 s over Wi-Fi). `build-and-run.sh` does it all
+  except the data push.
+- Crash call stacks go to logcat (the shell's own signal handler; the engine's Unix signal
+  handlers are off on Android). Symbolize: `llvm-addr2line -Cfie <unstripped .so> 0xOFFSET`
+  with the .so from `app/build/intermediates/cxx/.../arm64-v8a/`.
+- Android-only gotchas fixed: bionic FORTIFY aborts on Lua 5.1 strings (`(ts)+1` layout →
+  `-U_FORTIFY_SOURCE` for lua only) and on `FD_SET(-1)` in EzSockets (not-connected guard);
+  no `-lpthread`; no `-march=native` when cross-compiling; mad `FPM_64BIT`; no bzip2 needed.
+- Don't leave it running on the Null renderer: the loop spins at ~70,000 FPS (hot phone).
+
 1. CMake: `SM_ANDROID` when `CMAKE_SYSTEM_NAME` is Android (mirror `SM_IOS` in
    `StepmaniaCore.cmake`, `src/CMakeData-*.cmake`, `src/CMakeLists.txt`). Engine builds as a
    static library, linked into `libraveitout.so` by `app/src/main/cpp/CMakeLists.txt`.

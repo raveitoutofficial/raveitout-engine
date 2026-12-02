@@ -114,6 +114,12 @@ elseif(LINUX)
   endif()
 endif()
 
+if(SM_ANDROID)
+  # Android: OpenGL ES 3 renderer (RageDisplay_GLES3, modeled on Metal) - added
+  # once written; until then only the Null renderer.
+  list(REMOVE_ITEM SMDATA_RAGE_GRAPHICS_SRC "RageDisplay_OGL.cpp" "RageDisplay_OGL_Helpers.cpp")
+endif()
+
 if(SM_IOS)
   # No OpenGL on iOS; Metal is the only renderer.
   list(REMOVE_ITEM SMDATA_RAGE_GRAPHICS_SRC "RageDisplay_OGL.cpp" "RageDisplay_OGL_Helpers.cpp")

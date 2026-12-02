@@ -70,3 +70,10 @@ endif(MSVC)
 
 disable_project_warnings("lua-5.1")
 
+
+if(SM_ANDROID)
+  # Lua 5.1 stores string text right after the TString header ((ts)+1), so
+  # Android's FORTIFY checks think strchr() reads past the end of a buffer and
+  # abort (first hit: weak-table mode check in lgc.c). Off for Lua only.
+  target_compile_options("lua-5.1" PRIVATE "-U_FORTIFY_SOURCE")
+endif()

@@ -194,6 +194,10 @@ RString ArchHooks::GetPreferredLanguage()
 
 void ArchHooks_Unix::Init()
 {
+#if defined(RIO_ANDROID)
+	// The app shell (android/) reports crashes to logcat; leave signals to it.
+	return;
+#endif
 	/* First, handle non-fatal termination signals. */
 	SignalHandler::OnClose( DoCleanShutdown );
 
@@ -214,6 +218,13 @@ void ArchHooks_Unix::Init()
 #endif
 }
 
+#if defined(RIO_ANDROID)
+#include "archutils/Unix/AndroidBridge.h"
+bool ArchHooks_Unix::GoToURL( RString sUrl )
+{
+	return RIO_Android_OpenURL( sUrl.c_str() ) != 0;
+}
+#else
 bool ArchHooks_Unix::GoToURL( RString sUrl )
 {
 	int status;
@@ -238,6 +249,7 @@ bool ArchHooks_Unix::GoToURL( RString sUrl )
 		return WEXITSTATUS( status ) == 0;
 	}
 }
+#endif // RIO_ANDROID
 
 #ifndef _CS_GNU_LIBC_VERSION
 #define _CS_GNU_LIBC_VERSION 2
@@ -245,12 +257,16 @@ bool ArchHooks_Unix::GoToURL( RString sUrl )
 
 static RString LibcVersion()
 {	
+#if defined(RIO_ANDROID)
+	return "bionic";
+#else
 	char buf[1024] = "(error)";
 	int ret = confstr( _CS_GNU_LIBC_VERSION, buf, sizeof(buf) );
 	if( ret == -1 )
 		return "(unknown)";
 
 	return buf;
+#endif
 }
 
 void ArchHooks_Unix::DumpDebugInfo()
@@ -370,6 +386,21 @@ RString ArchHooks_Unix::GetClipboard()
 #include <sys/stat.h>
 
 static LocalizedString COULDNT_FIND_SONGS( "ArchHooks_Unix", "Couldn't find 'Songs'" );
+#if defined(RIO_ANDROID)
+/* Android (android-port branch): everything - game data (Themes, NoteSkins,
+ * Data...), Songs, Save, Logs - lives in the app's external files dir,
+ * /sdcard/Android/data/<package>/files, filled with `adb push` and visible over
+ * USB file transfer. Same layout as a portable desktop install. */
+void ArchHooks::MountInitialFilesystems( const RString & )
+{
+	FILEMAN->Mount( "dir", "/proc", "/proc" );
+	FILEMAN->Mount( "dir", RIO_Android_GetDataDir(), "/" );
+}
+
+void ArchHooks::MountUserFilesystems( const RString & )
+{
+}
+#else
 void ArchHooks::MountInitialFilesystems( const RString &sDirOfExecutable )
 {
 #if defined(UNIX)
@@ -420,21 +451,26 @@ void ArchHooks::MountUserFilesystems( const RString &sDirOfExecutable )
 	FILEMAN->Mount( "dir", sUserDataPath + "/RandomMovies", "/RandomMovies" );
 	FILEMAN->Mount( "dir", sUserDataPath + "/Themes", "/Themes" );
 }
+#endif // RIO_ANDROID
 
 bool ArchHooks_Unix::OpenMemoryRange( unsigned short start_port, unsigned short bytes )
 {
 	LOG->Trace( "ArchHooks_Unix::OpenMemoryRange( %#x, %d )", start_port, bytes );
-
+#if defined(RIO_ANDROID)
+	return false;	// no x86 port I/O
+#else
 	int ret = iopl(3);
 
 	if( ret != 0 )
 		LOG->Warn( "OpenMemoryRange(): iopl error: %s", strerror(errno) );
 
 	return (ret == 0);
+#endif
 }
 
 void ArchHooks_Unix::CloseMemoryRange( unsigned short start_port, unsigned short bytes )
 {
+#if !defined(RIO_ANDROID)
 	if( (start_port+bytes) <= 0x3FF )
 	{
 		if( ioperm( start_port, bytes, 0 ) != 0 )
@@ -445,6 +481,7 @@ void ArchHooks_Unix::CloseMemoryRange( unsigned short start_port, unsigned short
 
 	if( iopl(0) != 0 )
 		LOG->Warn( "CloseMemoryRange(): iopl error: %s", strerror(errno) );
+#endif
 }
 
 /*unsigned long ArchHooks::GetSystemAvailRam()

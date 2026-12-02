@@ -53,7 +53,7 @@ list(APPEND SMDATA_ALL_FILES_HPP
   ${SMDATA_IO_HPP}
 )
 
-if(NOT APPLE)
+if(NOT APPLE AND NOT SM_ANDROID)
   list(APPEND SMDATA_ALL_FILES_SRC "Main.cpp")
   source_group("" FILES "Main.cpp")
 endif()
@@ -75,8 +75,9 @@ configure_file("${SM_XCODE_DIR}/Info.plist.in.xml" "${SM_XCODE_DIR}/Info.StepMan
 configure_file("${SM_XCODE_DIR}/plistHelper.in.hpp" "${SM_XCODE_DIR}/plistHelper.hpp")
 
 # TODO: Make this actually be data and not an executable.
-if(SM_IOS)
-  # iOS: a static library; the app shell in ios/RaveItOut provides main().
+if(SM_IOS OR SM_ANDROID)
+  # iOS/Android: a static library; the app shell (ios/RaveItOut, android/)
+  # provides main() and calls sm_main() on the game thread.
   add_library("${SM_EXE_NAME}" STATIC ${SMDATA_ALL_FILES_SRC} ${SMDATA_ALL_FILES_HPP})
 elseif(APPLE)
   set(MACOSX_BUNDLE_BUNDLE_NAME ${SM_EXE_NAME})
@@ -133,7 +134,7 @@ if(WITH_SSE2)
     endif()
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86")
     set(SM_COMPILE_FLAGS "${SM_COMPILE_FLAGS} -msse2")
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64" AND NOT SM_ANDROID)
     #I don't care about cross compiling -RL
     set(SM_COMPILE_FLAGS "${SM_COMPILE_FLAGS} -march=native")
   else()
@@ -338,10 +339,10 @@ else() # Linux
   if (${HAS_FFMPEG})
     sm_add_compile_definition("${SM_EXE_NAME}" HAVE_FFMPEG)
   endif()
-  if (${HAS_XRANDR})
+  if (HAS_XRANDR)
     sm_add_compile_definition("${SM_EXE_NAME}" HAVE_XRANDR)
   endif()
-  if (${HAS_XINERAMA} AND WITH_XINERAMA)
+  if (HAS_XINERAMA AND WITH_XINERAMA)
     sm_add_compile_definition("${SM_EXE_NAME}" HAVE_XINERAMA)
   endif()
 
@@ -354,11 +355,19 @@ else() # Linux
   endif()
 
   sm_add_compile_definition("${SM_EXE_NAME}" UNIX)
+  if(SM_ANDROID)
+    sm_add_compile_definition("${SM_EXE_NAME}" RIO_ANDROID)
+  endif()
   if("${CMAKE_SYSTEM}" MATCHES "Linux")
     sm_add_compile_definition("${SM_EXE_NAME}" LINUX)
   endif()
 
-  sm_add_compile_flag("${SM_EXE_NAME}" "-std=${SM_CPP_STANDARD}")
+  if(SM_ANDROID)
+    # C++ only: the no-USB stand-ins are a C file.
+    target_compile_options("${SM_EXE_NAME}" PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-std=${SM_CPP_STANDARD}>")
+  else()
+    sm_add_compile_flag("${SM_EXE_NAME}" "-std=${SM_CPP_STANDARD}")
+  endif()
   if (CMAKE_CXX_COMPILER MATCHES "clang")
     sm_add_compile_flag("${SM_EXE_NAME}" "-stdlib=libc++")
     set_target_properties("${SM_EXE_NAME}" PROPERTIES LINK_FLAGS "-stdlib=libc++")
@@ -382,7 +391,7 @@ include(../extern/CMakeProject-mmmagic.cmake)
 
 if (HAS_MP3)
   list(FIND SMDATA_LINK_LIB "jsoncpp" JSON_INDEX)
-  if (WIN32 OR MACOSX)
+  if (WIN32 OR MACOSX OR SM_ANDROID)
     list(INSERT SMDATA_LINK_LIB ${JSON_INDEX} "mad")
   else()
     list(INSERT SMDATA_LINK_LIB ${JSON_INDEX} ${LIBMAD_LIBRARY})
@@ -441,7 +450,7 @@ if (WIN32)
   set_target_properties("${SM_EXE_NAME}" PROPERTIES LINK_FLAGS_RELEASE "/SUBSYSTEM:WINDOWS")
   set_target_properties("${SM_EXE_NAME}" PROPERTIES LINK_FLAGS_MINSIZEREL "/SUBSYSTEM:WINDOWS")
 
-elseif(SM_IOS)
+elseif(SM_IOS OR SM_ANDROID)
   # Static library: only the bundled libraries (so they build first). The Xcode
   # app links them and the system frameworks.
   list(REMOVE_ITEM SMDATA_LINK_LIB "glew")
@@ -704,7 +713,7 @@ else()
   )
 endif()
 
-if(SM_IOS)
+if(SM_IOS OR SM_ANDROID)
   # libusb-compat header for the no-USB stand-ins (archutils/Darwin/ios-usb).
   list(INSERT SM_INCLUDE_DIRS 0 "${CMAKE_CURRENT_SOURCE_DIR}/archutils/Darwin/ios-usb")
 endif()
@@ -765,7 +774,7 @@ endif()
 
 
 # Python23IO packs ints into uint8_t initializer lists; older compilers allowed it.
-if(APPLE)
+if(APPLE OR SM_ANDROID)
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/io/Python23IO.cpp"
     PROPERTIES COMPILE_OPTIONS "-Wno-c++11-narrowing")
 endif()

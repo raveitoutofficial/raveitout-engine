@@ -13,6 +13,7 @@ if [[ -z ${ANDROID_SERIAL:-} ]]; then
   export ANDROID_SERIAL=${${(M)DEVICES:#*:*}[1]:-${DEVICES[1]}}
 fi
 echo "Phone: $ANDROID_SERIAL"
+"$HERE/build-engine.sh" | tail -1
 ./gradlew -q assemble$VARIANT
 APK=app/build/outputs/apk/${VARIANT:l}/app-${VARIANT:l}.apk
 adb install -r "$APK"

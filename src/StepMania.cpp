@@ -32,12 +32,15 @@
 #include "CommandLineActions.h"
 #include "arch/CardReader/CardReader.h"
 
-#if !defined(SUPPORT_OPENGL) && !defined(SUPPORT_D3D) && !defined(RIO_IOS)
+#if !defined(SUPPORT_OPENGL) && !defined(SUPPORT_D3D) && !defined(RIO_IOS) && !defined(RIO_ANDROID)
 #define SUPPORT_OPENGL
 #endif
 
 #if defined(RIO_IOS)
 #include "archutils/Darwin/iOSBridge.h"
+#endif
+#if defined(RIO_ANDROID)
+#include "archutils/Unix/AndroidBridge.h"
 #endif
 
 // StepMania global classes
@@ -450,6 +453,10 @@ static void AdjustForChangedSystemCapabilities()
 #include "RageDisplay_Metal.h"
 #endif
 
+#if defined(SUPPORT_GLES3)
+#include "RageDisplay_GLES3.h"
+#endif
+
 #include "RageDisplay_Null.h"
 
 
@@ -736,6 +743,26 @@ bool CheckVideoDefaultSettings()
 		}
 	}
 #endif
+#if defined(RIO_ANDROID)
+	// Android: OpenGL ES 3 once RageDisplay_GLES3 exists; Null until then.
+#if defined(SUPPORT_GLES3)
+	PREFSMAN->m_sVideoRenderers.Set( "gles3" );
+#else
+	PREFSMAN->m_sVideoRenderers.Set( "null" );
+#endif
+	// The game fills the window, so the theme's screen shape follows it.
+	{
+		int w = 0, h = 0;
+		RIO_Android_GetWindowSize( &w, &h );
+		if( w > 0 && h > 0 )
+		{
+			PREFSMAN->m_fDisplayAspectRatio.Set( float(w) / float(h) );
+			PREFSMAN->m_iDisplayWidth.Set( w );
+			PREFSMAN->m_iDisplayHeight.Set( h );
+			LOG->Info( "Android window %dx%d, aspect %.4f", w, h, float(w) / float(h) );
+		}
+	}
+#endif
 	LOG->Info( "Video renderers: '%s'", PREFSMAN->m_sVideoRenderers.Get().c_str() );
 	return bSetDefaultVideoParams;
 }
@@ -817,6 +844,12 @@ RageDisplay *CreateDisplay()
 		{
 #if defined(MACOSX)
 			pRet = new RageDisplay_Metal;	// opt-in; see RageDisplay_Metal.h
+#endif
+		}
+		else if( sRenderer.CompareNoCase("gles3")==0 )
+		{
+#if defined(SUPPORT_GLES3)
+			pRet = new RageDisplay_GLES3;	// Android; see RageDisplay_GLES3.h
 #endif
 		}
 		else if( sRenderer.CompareNoCase("null")==0 )

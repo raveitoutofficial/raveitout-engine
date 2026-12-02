@@ -590,6 +590,14 @@ if(SM_IOS)
   list(APPEND SMDATA_ARCH_HOOKS_SRC "arch/ArchHooks/ArchHooks_iOS.mm")
 endif()
 
+if(SM_ANDROID)
+  # Android (android-port branch): EGL window, AAudio sound, touch input.
+  list(APPEND SMDATA_ARCH_LOWLEVEL_SRC "arch/LowLevelWindow/LowLevelWindow_Android.cpp")
+  list(APPEND SMDATA_ARCH_SOUND_SRC "arch/Sound/RageSoundDriver_AAudio.cpp")
+  list(APPEND SMDATA_ARCH_INPUT_SRC "arch/InputHandler/InputHandler_Android.cpp")
+  # Hooks: ArchHooks_Unix with RIO_ANDROID tweaks (file locations, no xdg-open).
+endif()
+
 list(APPEND SMDATA_ALL_ARCH_SRC
   ${SMDATA_ARCH_SRC}
   ${SMDATA_ARCH_DIALOG_SRC}

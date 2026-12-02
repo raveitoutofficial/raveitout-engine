@@ -126,6 +126,10 @@ else()
       "arch/USB/USBDriver_Impl_Libusb.h"
       "arch/USB/USBDriver_Macros.h"
     )
+    if(SM_ANDROID)
+      # No libusb on Android (yet): the iOS no-USB stand-ins.
+      list(APPEND SMDATA_OS_SRC "archutils/Darwin/ios-usb/usb_stub_ios.c")
+    endif()
     if(X11_FOUND)
       list(APPEND SMDATA_OS_SRC
         "archutils/Unix/X11Helper.cpp"

@@ -66,7 +66,7 @@ if(MSVC)
   sm_add_compile_definition("mad" $<$<CONFIG:RelWithDebInfo>:FPM_INTEL>)
   # TODO: Provide a proper define for inline.
   sm_add_compile_definition("mad" inline=__inline)
-elseif(APPLE)
+elseif(APPLE OR SM_ANDROID)
   sm_add_compile_definition("mad" FPM_64BIT=1)
 endif(MSVC)
 

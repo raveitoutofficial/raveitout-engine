@@ -1,212 +1,284 @@
-// Rave It Out for Android — step 1 shell ("first light").
+// Rave It Out for Android — the app shell (android-port branch).
 //
-// Proves the pieces the engine port needs on the Pixel 10 Pro XL before the
-// engine itself is linked in:
-//   - NativeActivity + android_native_app_glue lifecycle (pause/resume/rotate)
-//   - EGL with an OpenGL ES 3 context, vsync'd swaps, 120 Hz requested
-//   - multi-touch: five pump panels in a strip at the bottom (scissor clears,
-//     no shaders needed), lit while a finger is on them
-//   - a bar sweeping across the screen to eyeball frame pacing
-// Logs GPU strings and FPS once a second: `adb logcat -s RaveItOut`.
+// The NativeActivity's thread (android_main) owns the looper, the window and
+// touch input. The game (sm_main) runs on its own thread, like on the iPad,
+// and talks to this file through AndroidBridge.h:
+//   - it asks for the window (RIO_Android_AcquireWindow) and draws with its own
+//     EGL context; when Android takes the window away (app to the background)
+//     we wait here until the game has let go of it, as Android requires
+//   - it calls RIO_Android_WaitWhileInactive() once a frame and sleeps there
+//     while the app is paused
+//   - touches on the pump panel strip at the bottom become
+//     RIO_Android_PanelEvent() calls with the touch's own timestamp
+//   - the system Back gesture/button is P1 Back
+// stdout/stderr (the game's log) go to logcat: `adb logcat -s RaveItOut`.
 
 #include <android/log.h>
+#include <dlfcn.h>
+#include <signal.h>
+#include <unwind.h>
 #include <android/native_window.h>
 #include <android_native_app_glue.h>
-#include <EGL/egl.h>
-#include <GLES3/gl3.h>
-#include <time.h>
+#include <unistd.h>
 #include <algorithm>
-#include <cmath>
+#include <chrono>
+#include <cstring>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "archutils/Unix/AndroidBridge.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "RaveItOut", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "RaveItOut", __VA_ARGS__)
 
 namespace {
 
 constexpr int kPanels = 5;   // DownLeft, UpLeft, Center, UpRight, DownRight
 
-struct Engine {
-    android_app *app = nullptr;
-    EGLDisplay display = EGL_NO_DISPLAY;
-    EGLSurface surface = EGL_NO_SURFACE;
-    EGLContext context = EGL_NO_CONTEXT;
-    EGLConfig config = nullptr;
-    int width = 0, height = 0;
-    bool focused = false;
-    bool panelDown[kPanels] = {};
-    double startTime = 0, statTime = 0;
-    int statFrames = 0;
-    double worstFrame = 0, lastFrame = 0;
-};
+std::mutex g_Lock;
+std::condition_variable g_Changed;
+ANativeWindow *g_pWindow = nullptr;   // guarded by g_Lock
+int g_iGeneration = 0;                 // bumped on every window change
+int g_iGameHolds = 0;                  // generation the game is drawing into (0 = none)
+bool g_bResumed = false, g_bFocused = false, g_bQuit = false;
+std::string g_sDataDir;
+android_app *g_pApp = nullptr;
 
-double Now() {
-    timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec * 1e-9;
-}
+bool ActiveLocked() { return g_bResumed && g_pWindow != nullptr; }
 
-bool InitDisplay(Engine &e) {
-    if (e.display == EGL_NO_DISPLAY) {
-        e.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        eglInitialize(e.display, nullptr, nullptr);
-        const EGLint attribs[] = {
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-            EGL_DEPTH_SIZE, 16, EGL_NONE};
-        EGLint n = 0;
-        if (!eglChooseConfig(e.display, attribs, &e.config, 1, &n) || n < 1) {
-            LOGE("eglChooseConfig failed");
-            return false;
+// ---- stdout/stderr -> logcat ----------------------------------------------
+void StartLogPipe() {
+    static int fds[2];
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    pipe(fds);
+    dup2(fds[1], 1);
+    dup2(fds[1], 2);
+    std::thread([] {
+        char buf[1024];
+        std::string line;
+        ssize_t n;
+        while ((n = read(fds[0], buf, sizeof buf)) > 0) {
+            line.append(buf, n);
+            size_t nl;
+            while ((nl = line.find('\n')) != std::string::npos) {
+                __android_log_write(ANDROID_LOG_INFO, "RaveItOut", line.substr(0, nl).c_str());
+                line.erase(0, nl + 1);
+            }
         }
-        const EGLint ctxAttribs[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 2, EGL_NONE};
-        e.context = eglCreateContext(e.display, e.config, EGL_NO_CONTEXT, ctxAttribs);
-        if (e.context == EGL_NO_CONTEXT) {
-            LOGE("eglCreateContext (ES 3.2) failed: 0x%x", eglGetError());
-            return false;
-        }
-    }
-    e.surface = eglCreateWindowSurface(e.display, e.config, e.app->window, nullptr);
-    if (e.surface == EGL_NO_SURFACE || !eglMakeCurrent(e.display, e.surface, e.surface, e.context)) {
-        LOGE("window surface failed: 0x%x", eglGetError());
-        return false;
-    }
-    eglSwapInterval(e.display, 1);
-    eglQuerySurface(e.display, e.surface, EGL_WIDTH, &e.width);
-    eglQuerySurface(e.display, e.surface, EGL_HEIGHT, &e.height);
-    // Ask the compositor for 120 Hz (the panel is LTPO 1-120 Hz).
-    ANativeWindow_setFrameRate(e.app->window, 120.f, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-    LOGI("GL_VENDOR=%s GL_RENDERER=%s GL_VERSION=%s", glGetString(GL_VENDOR),
-         glGetString(GL_RENDERER), glGetString(GL_VERSION));
-    LOGI("surface %dx%d", e.width, e.height);
-    e.statTime = e.lastFrame = Now();
-    if (e.startTime == 0) e.startTime = e.statTime;
-    return true;
+    }).detach();
 }
 
-void TermSurface(Engine &e) {
-    if (e.surface != EGL_NO_SURFACE) {
-        eglMakeCurrent(e.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        eglDestroySurface(e.display, e.surface);
-        e.surface = EGL_NO_SURFACE;
+// ---- crash reporter: call stack to logcat (symbolize offsets with
+// llvm-addr2line -Cfe app/build/intermediates/cxx/.../libraveitout.so) -----
+_Unwind_Reason_Code UnwindOne(_Unwind_Context *ctx, void *arg) {
+    int &depth = *static_cast<int *>(arg);
+    const uintptr_t pc = _Unwind_GetIP(ctx);
+    Dl_info info{};
+    if (pc && dladdr(reinterpret_cast<void *>(pc), &info) && info.dli_fname) {
+        const char *lib = strrchr(info.dli_fname, '/');
+        __android_log_print(ANDROID_LOG_ERROR, "RaveItOut", "  #%02d %s+0x%zx (%s)", depth,
+                            lib ? lib + 1 : info.dli_fname, pc - reinterpret_cast<uintptr_t>(info.dli_fbase),
+                            info.dli_sname ? info.dli_sname : "?");
     }
+    return ++depth < 40 ? _URC_NO_REASON : _URC_END_OF_STACK;
 }
 
-void FillRect(int x, int y, int w, int h, float r, float g, float b) {
-    glScissor(x, y, w, h);
-    glClearColor(r, g, b, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+void CrashSignal(int sig) {
+    __android_log_print(ANDROID_LOG_ERROR, "RaveItOut", "CRASH: signal %d, call stack:", sig);
+    int depth = 0;
+    _Unwind_Backtrace(UnwindOne, &depth);
+    signal(sig, SIG_DFL);
+    raise(sig);
 }
 
-void DrawFrame(Engine &e) {
-    if (e.surface == EGL_NO_SURFACE) return;
-    const double now = Now();
-    e.worstFrame = std::max(e.worstFrame, now - e.lastFrame);
-    e.lastFrame = now;
-
-    // Re-read the size every frame: after a rotation the surface is resized a
-    // frame or two AFTER APP_CMD_CONFIG_CHANGED / WINDOW_RESIZED arrive, so a
-    // size read at those events can still be the old orientation's.
-    int w = 0, h = 0;
-    eglQuerySurface(e.display, e.surface, EGL_WIDTH, &w);
-    eglQuerySurface(e.display, e.surface, EGL_HEIGHT, &h);
-    if (w != e.width || h != e.height) {
-        e.width = w;
-        e.height = h;
-        LOGI("surface now %dx%d", w, h);
+// ---- the game thread --------------------------------------------------------
+void GameThread() {
+    chdir(g_sDataDir.c_str());
+    std::string exe = g_sDataDir + "/raveitout";
+    char *argv[] = {exe.data(), nullptr};
+    LOGI("starting the game in %s", g_sDataDir.c_str());
+    const int ret = sm_main(1, argv);
+    LOGI("game exited (%d)", ret);
+    {
+        std::lock_guard<std::mutex> l(g_Lock);
+        g_iGameHolds = 0;
     }
-    glViewport(0, 0, e.width, e.height);
+    g_Changed.notify_all();
+    ANativeActivity_finish(g_pApp->activity);
+}
 
-    glDisable(GL_SCISSOR_TEST);
-    glClearColor(0.05f, 0.02f, 0.10f, 1);   // Miami night purple
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_SCISSOR_TEST);
+// ---- touch ------------------------------------------------------------------
+// Each finger presses the panel it's on (bottom fifth of the screen) and
+// slides to the next one. A tap above the strip is a menu Center press.
+struct Finger { int32_t id = -1; int panel = -1; bool menu = false; };
+Finger g_Fingers[10];
 
-    // Sweeping bar: one pass per second. Judder shows up as uneven steps.
-    const double t = now - e.startTime;
-    const int barW = e.width / 20;
-    const int barX = int(std::fmod(t, 1.0) * (e.width + barW)) - barW;
-    FillRect(barX, e.height / 2, barW, e.height / 6, 1.0f, 0.2f, 0.6f);
+Finger *FindFinger(int32_t id, bool create) {
+    for (auto &f : g_Fingers) if (f.id == id) return &f;
+    if (!create) return nullptr;
+    for (auto &f : g_Fingers) if (f.id == -1) { f = Finger{id, -1, false}; return &f; }
+    return nullptr;
+}
 
-    // Pump panel strip along the bottom fifth of the screen.
-    const int stripH = e.height / 5, panelW = e.width / kPanels;
-    static const float colors[kPanels][3] = {
-        {0.2f, 0.4f, 1.0f}, {1.0f, 0.2f, 0.2f}, {1.0f, 0.85f, 0.1f}, {1.0f, 0.2f, 0.2f}, {0.2f, 0.4f, 1.0f}};
-    for (int i = 0; i < kPanels; ++i) {
-        const float k = e.panelDown[i] ? 1.0f : 0.25f;
-        FillRect(i * panelW + 4, 4, panelW - 8, stripH - 8,
-                 colors[i][0] * k, colors[i][1] * k, colors[i][2] * k);
-    }
+int PanelAt(float x, float y, int w, int h) {
+    if (w <= 0 || h <= 0 || y < h - h / 5) return -1;
+    return std::clamp(int(x / (float(w) / kPanels)), 0, kPanels - 1);
+}
 
-    eglSwapBuffers(e.display, e.surface);
+void SetFingerPanel(Finger &f, int panel, double t) {
+    if (panel == f.panel) return;
+    if (f.panel >= 0) RIO_Android_PanelEvent(f.panel, 0, t);
+    if (panel >= 0) RIO_Android_PanelEvent(panel, 1, t);
+    f.panel = panel;
+}
 
-    ++e.statFrames;
-    if (now - e.statTime >= 1.0) {
-        LOGI("FPS %.1f, worst frame %.1f ms", e.statFrames / (now - e.statTime), e.worstFrame * 1000);
-        e.statFrames = 0;
-        e.statTime = now;
-        e.worstFrame = 0;
-    }
+void ReleaseFinger(Finger &f, double t) {
+    SetFingerPanel(f, -1, t);
+    if (f.menu) RIO_Android_MenuEvent(2, 0, t);
+    f = Finger{};
 }
 
 int32_t HandleInput(android_app *app, AInputEvent *event) {
-    auto &e = *static_cast<Engine *>(app->userData);
-    if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION) return 0;
-    const int action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
-    const int liftIdx = (action == AMOTION_EVENT_ACTION_POINTER_UP)
-        ? (AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT
-        : -1;
-    std::fill(std::begin(e.panelDown), std::end(e.panelDown), false);
-    if (action != AMOTION_EVENT_ACTION_UP && action != AMOTION_EVENT_ACTION_CANCEL && e.width > 0) {
-        const size_t count = AMotionEvent_getPointerCount(event);
-        for (size_t p = 0; p < count; ++p) {
-            if (int(p) == liftIdx) continue;
-            const float x = AMotionEvent_getX(event, p), y = AMotionEvent_getY(event, p);
-            if (y < e.height - e.height / 5) continue;   // only the bottom strip
-            const int panel = std::clamp(int(x / (e.width / kPanels)), 0, kPanels - 1);
-            e.panelDown[panel] = true;
+    const double t = AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION
+        ? AMotionEvent_getEventTime(event) * 1e-9 : AKeyEvent_getEventTime(event) * 1e-9;
+
+    if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
+        if (AKeyEvent_getKeyCode(event) != AKEYCODE_BACK) return 0;
+        const int a = AKeyEvent_getAction(event);
+        if (a == AKEY_EVENT_ACTION_DOWN && AKeyEvent_getRepeatCount(event) == 0)
+            RIO_Android_PanelEvent(RIO_Android_KeyBackP1, 1, t);
+        else if (a == AKEY_EVENT_ACTION_UP)
+            RIO_Android_PanelEvent(RIO_Android_KeyBackP1, 0, t);
+        return 1;   // don't let Android close the app
+    }
+    if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION || !app->window) return 0;
+
+    const int w = ANativeWindow_getWidth(app->window), h = ANativeWindow_getHeight(app->window);
+    const int32_t raw = AMotionEvent_getAction(event);
+    const int action = raw & AMOTION_EVENT_ACTION_MASK;
+    const size_t idx = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+
+    switch (action) {
+    case AMOTION_EVENT_ACTION_DOWN:
+    case AMOTION_EVENT_ACTION_POINTER_DOWN: {
+        Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), true);
+        if (!f) break;
+        const int panel = PanelAt(AMotionEvent_getX(event, idx), AMotionEvent_getY(event, idx), w, h);
+        if (panel >= 0) SetFingerPanel(*f, panel, t);
+        else { f->menu = true; RIO_Android_MenuEvent(2, 1, t); }
+        break;
+    }
+    case AMOTION_EVENT_ACTION_MOVE:
+        for (size_t p = 0; p < AMotionEvent_getPointerCount(event); ++p) {
+            Finger *f = FindFinger(AMotionEvent_getPointerId(event, p), false);
+            if (f && !f->menu)
+                SetFingerPanel(*f, PanelAt(AMotionEvent_getX(event, p), AMotionEvent_getY(event, p), w, h), t);
         }
+        break;
+    case AMOTION_EVENT_ACTION_UP:
+    case AMOTION_EVENT_ACTION_POINTER_UP:
+        if (Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), false)) ReleaseFinger(*f, t);
+        break;
+    case AMOTION_EVENT_ACTION_CANCEL:
+        for (auto &f : g_Fingers) if (f.id != -1) ReleaseFinger(f, t);
+        break;
     }
     return 1;
 }
 
+// ---- lifecycle --------------------------------------------------------------
 void HandleCmd(android_app *app, int32_t cmd) {
-    auto &e = *static_cast<Engine *>(app->userData);
+    std::unique_lock<std::mutex> l(g_Lock);
     switch (cmd) {
     case APP_CMD_INIT_WINDOW:
-        if (app->window) InitDisplay(e);
+        g_pWindow = app->window;
+        ++g_iGeneration;
+        LOGI("window %dx%d (generation %d)", ANativeWindow_getWidth(g_pWindow),
+             ANativeWindow_getHeight(g_pWindow), g_iGeneration);
         break;
-    case APP_CMD_TERM_WINDOW:
-        TermSurface(e);
+    case APP_CMD_TERM_WINDOW: {
+        const int old = g_iGeneration;
+        g_pWindow = nullptr;
+        ++g_iGeneration;
+        g_Changed.notify_all();
+        // Android destroys the window when we return: wait (up to 2 s) until
+        // the game has dropped its EGL surface on it.
+        g_Changed.wait_for(l, std::chrono::seconds(2), [&] { return g_iGameHolds != old; });
+        LOGI("window released");
         break;
-    case APP_CMD_GAINED_FOCUS: e.focused = true; break;
-    case APP_CMD_LOST_FOCUS: e.focused = false; break;
+    }
+    case APP_CMD_RESUME: g_bResumed = true; break;
+    case APP_CMD_PAUSE: g_bResumed = false; break;
+    case APP_CMD_GAINED_FOCUS: g_bFocused = true; break;
+    case APP_CMD_LOST_FOCUS: g_bFocused = false; break;
+    case APP_CMD_DESTROY: g_bQuit = true; break;
     default: break;
     }
+    g_Changed.notify_all();
 }
 
 } // namespace
 
+// ---- AndroidBridge.h: called by the game thread -----------------------------
+extern "C" ANativeWindow *RIO_Android_AcquireWindow(int *piGeneration) {
+    std::unique_lock<std::mutex> l(g_Lock);
+    g_iGameHolds = 0;          // whatever we had is gone
+    g_Changed.notify_all();
+    g_Changed.wait(l, [] { return g_pWindow != nullptr || g_bQuit; });
+    if (g_bQuit) return nullptr;
+    g_iGameHolds = *piGeneration = g_iGeneration;
+    return g_pWindow;
+}
+
+extern "C" int RIO_Android_WindowGeneration(void) {
+    std::lock_guard<std::mutex> l(g_Lock);
+    return g_pWindow ? g_iGeneration : 0;
+}
+
+extern "C" void RIO_Android_GetWindowSize(int *pWidth, int *pHeight) {
+    std::unique_lock<std::mutex> l(g_Lock);
+    g_Changed.wait_for(l, std::chrono::seconds(5), [] { return g_pWindow != nullptr || g_bQuit; });
+    *pWidth = g_pWindow ? ANativeWindow_getWidth(g_pWindow) : 0;
+    *pHeight = g_pWindow ? ANativeWindow_getHeight(g_pWindow) : 0;
+}
+
+extern "C" int RIO_Android_GetRefreshRate(void) { return 120; }   // Pixel 10 Pro XL panel max
+
+extern "C" const char *RIO_Android_GetDataDir(void) { return g_sDataDir.c_str(); }
+
+extern "C" int RIO_Android_WaitWhileInactive(void) {
+    std::unique_lock<std::mutex> l(g_Lock);
+    if (ActiveLocked() || g_bQuit) return 0;
+    g_Changed.wait(l, [] { return ActiveLocked() || g_bQuit; });
+    return 1;
+}
+
+extern "C" int RIO_Android_OpenURL(const char *) { return 0; }   // TODO: Intent via JNI
+
+// ---- entry point ------------------------------------------------------------
 void android_main(android_app *app) {
-    Engine e;
-    e.app = app;
-    app->userData = &e;
+    g_pApp = app;
     app->onAppCmd = HandleCmd;
     app->onInputEvent = HandleInput;
-    LOGI("Rave It Out (Android shell) starting");
+    g_sDataDir = app->activity->externalDataPath ? app->activity->externalDataPath : app->activity->internalDataPath;
+    StartLogPipe();
+    for (int sig : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) signal(sig, CrashSignal);
+    LOGI("Rave It Out (Android) starting; data dir %s", g_sDataDir.c_str());
+
+    std::thread game(GameThread);
+    game.detach();   // sm_main exits the process itself on quit
 
     while (!app->destroyRequested) {
         int events;
         android_poll_source *source;
-        // Block when we have nothing to draw; otherwise poll and render.
-        auto timeout = [&] { return (e.focused && e.surface != EGL_NO_SURFACE) ? 0 : -1; };
-        while (ALooper_pollOnce(timeout(), nullptr, &events, reinterpret_cast<void **>(&source)) >= 0) {
-            if (source) source->process(app, source);
-            if (app->destroyRequested) break;
-        }
-        if (e.focused) DrawFrame(e);
+        if (ALooper_pollOnce(-1, nullptr, &events, reinterpret_cast<void **>(&source)) >= 0 && source)
+            source->process(app, source);
     }
-    TermSurface(e);
-    if (e.context != EGL_NO_CONTEXT) eglDestroyContext(e.display, e.context);
-    if (e.display != EGL_NO_DISPLAY) eglTerminate(e.display);
+    {
+        std::lock_guard<std::mutex> l(g_Lock);
+        g_bQuit = true;
+    }
+    g_Changed.notify_all();
 }

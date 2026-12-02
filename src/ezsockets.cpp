@@ -316,6 +316,8 @@ bool EzSockets::connect(const std::string& host, unsigned short port)
 
 inline bool checkCanRead(int sock, timeval& timeout)
 {
+	if (sock < 0)	// not connected (Android's FORTIFY aborts on FD_SET(-1))
+		return false;
 	fd_set fds;
 	FD_ZERO(&fds);
 	FD_SET((unsigned)sock, &fds);
@@ -342,6 +344,8 @@ bool EzSockets::IsError()
 		return true;
 
 	ezs_internal *data = (ezs_internal*)(this->opaque);
+	if (data->sock < 0)
+		return false;	// not connected: nothing to report
 	FD_ZERO(data->scks);
 	FD_SET((unsigned)data->sock, data->scks);
 
@@ -354,6 +358,8 @@ bool EzSockets::IsError()
 
 inline bool checkCanWrite(int sock, timeval& timeout)
 {
+	if (sock < 0)	// not connected (Android's FORTIFY aborts on FD_SET(-1))
+		return false;
 	fd_set fds;
 	FD_ZERO(&fds);
 	FD_SET((unsigned)sock, &fds);
