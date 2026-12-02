@@ -6,8 +6,11 @@
 //    edge (easy to do by accident with the palm while playing on the pads) only
 //    peeks the bars in; leaving takes a second swipe
 //  - no Back-gesture swipes from the left/right edges over the pad row
+//  - the pad-layout message and the Back / Operator menu (the shell's two
+//    buttons, top right, call showMessage / showKeysMenu)
 package io.github.raveitoutofficial.raveitout;
 
+import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.graphics.Rect;
 import android.os.Bundle;
@@ -15,10 +18,37 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.widget.Toast;
 
 import java.util.Arrays;
 
 public class RaveItOutActivity extends NativeActivity {
+    // NativeActivity loads the library for its own use; loading it here too
+    // (same library) lets Java find nativeKey().
+    static { System.loadLibrary("raveitout"); }
+
+    // Keys the pads don't have (AndroidBridge.h): 10 Back P1, 11 Back P2, 12 Operator.
+    private static final int KEY_BACK_P1 = 10, KEY_BACK_P2 = 11, KEY_OPERATOR = 12;
+    private native void nativeKey(int key);
+
+    // Called by the shell (cpp/main.cpp) from its own thread.
+    @SuppressWarnings("unused")
+    public void showMessage(String text) {
+        runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_SHORT).show());
+    }
+
+    @SuppressWarnings("unused")
+    public void showKeysMenu() {
+        runOnUiThread(() -> {
+            final String[] items = { "Back (Player 1)", "Back (Player 2)", "Operator Menu" };
+            final int[] keys = { KEY_BACK_P1, KEY_BACK_P2, KEY_OPERATOR };
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setItems(items, (d, which) -> nativeKey(keys[which]))
+                .setOnDismissListener(d -> hideSystemBars())
+                .show();
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -42,14 +72,14 @@ public class RaveItOutActivity extends NativeActivity {
         c.hide(WindowInsets.Type.systemBars());
     }
 
-    // The pad row, same numbers as PanelRect() in cpp/main.cpp (bottom 20% of the
-    // height, lifted 6% off the bottom edge). Android honours at most 200 dp of
-    // exclusion per side edge; the row is ~80 dp tall. The bottom-edge Home
-    // gesture can't be excluded - that's what immersive mode is for.
+    // The pad band (every layout's pads lie inside it; see ComputePanels() in
+    // cpp/main.cpp: the bottom ~26% of the height, lifted off the edge). Android
+    // honours at most 200 dp of exclusion per side edge; this is ~100 dp. The
+    // bottom-edge Home gesture can't be excluded - that's what immersive mode is for.
     private void excludePadRow(View v) {
         final int w = v.getWidth(), h = v.getHeight();
         if (w <= 0 || h <= 0) return;
-        final int top = (int) (h - h * 0.06f - h * 0.20f), bottom = (int) (h - h * 0.06f);
+        final int top = (int) (h * 0.72f), bottom = (int) (h - h * 0.04f);
         v.setSystemGestureExclusionRects(Arrays.asList(new Rect(0, top, w, bottom)));
     }
 }

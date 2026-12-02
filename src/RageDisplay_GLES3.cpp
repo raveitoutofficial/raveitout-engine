@@ -631,9 +631,9 @@ static void AddTri( std::vector<GVert> &v, const float *a, const float *b, const
 
 static void DrawPadOverlay( RageDisplay_GLES3::Impl &g, int w, int h )
 {
-	float rects[5 * 4];
-	int lit[5];
-	const int n = RIO_Android_GetPanels( w, h, rects, lit, 5 );
+	RIO_Android_Overlay o;
+	memset( &o, 0, sizeof(o) );
+	const int n = RIO_Android_GetOverlay( w, h, &o );
 	if( n <= 0 )
 		return;
 
@@ -648,8 +648,8 @@ static void DrawPadOverlay( RageDisplay_GLES3::Impl &g, int w, int h )
 	static const int kRot[5] = { 3, 0, 0, 1, 2 };	// quarter turns clockwise: DL, UL, C, UR, DR
 	for( int i = 0; i < n; ++i )
 	{
-		const float x = rects[i*4], y = rects[i*4+1], rw = rects[i*4+2], rh = rects[i*4+3];
-		const bool on = lit[i] != 0;
+		const float x = o.fPanels[i][0], y = o.fPanels[i][1], rw = o.fPanels[i][2], rh = o.fPanels[i][3];
+		const bool on = o.bPanelLit[i] != 0;
 
 		// Plate.
 		const uint8_t plate[4] = { 255, 255, 255, (uint8_t) (on ? 46 : 10) };
@@ -677,6 +677,39 @@ static void DrawPadOverlay( RageDisplay_GLES3::Impl &g, int w, int h )
 		AddTri( v, pt[0], pt[1], pt[6], col );			// head
 		AddTri( v, pt[2], pt[3], pt[4], col );			// shaft
 		AddTri( v, pt[2], pt[4], pt[5], col );
+	}
+
+	// The two buttons, top right: a dark square with a white icon - a 3x3 grid
+	// (switch layout) and three dots (Back / Operator menu).
+	auto Quad = [&]( float x0, float y0, float x1, float y1, const uint8_t *c ) {
+		const float a[2] = { x0, y0 }, b[2] = { x1, y0 }, cc[2] = { x1, y1 }, d[2] = { x0, y1 };
+		AddTri( v, a, b, cc, c );
+		AddTri( v, a, cc, d, c );
+	};
+	for( int b = 0; b < 2; ++b )
+	{
+		const float x = o.fButtons[b][0], y = o.fButtons[b][1], bw = o.fButtons[b][2], bh = o.fButtons[b][3];
+		const bool on = o.bButtonLit[b] != 0;
+		const uint8_t bg[4] = { 0, 0, 0, (uint8_t) (on ? 150 : 90) };
+		const uint8_t fg[4] = { 255, 255, 255, (uint8_t) (on ? 255 : 190) };
+		Quad( x, y, x + bw, y + bh, bg );
+		const float cx = x + bw / 2, cy = y + bh / 2, u = bw * 0.11f;
+		if( b == 0 )
+		{
+			for( int r = -1; r <= 1; ++r ) for( int c = -1; c <= 1; ++c )
+			{
+				const float px = cx + c * u * 1.6f, py = cy + r * u * 1.6f;
+				Quad( px - u * 0.55f, py - u * 0.55f, px + u * 0.55f, py + u * 0.55f, fg );
+			}
+		}
+		else
+		{
+			for( int c = -1; c <= 1; ++c )
+			{
+				const float px = cx + c * u * 2.0f;
+				Quad( px - u * 0.5f, cy - u * 0.5f, px + u * 0.5f, cy + u * 0.5f, fg );
+			}
+		}
 	}
 
 	// Window-pixel projection, no texture, plain alpha blend, no depth.

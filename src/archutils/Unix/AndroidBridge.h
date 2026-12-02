@@ -36,11 +36,20 @@ const char *RIO_Android_GetDataDir( void );
  * window (home screen, recents, screen off). Returns 1 if it waited. */
 int RIO_Android_WaitWhileInactive( void );
 
-/* The on-screen pads, for drawing: fills up to iMax rectangles (x, y, w, h in
- * pixels, origin top-left) for a window of iWidth x iHeight, and whether a
- * finger is on each. Returns the number of panels. The shell owns the layout
- * so drawing and touch always agree. */
-int RIO_Android_GetPanels( int iWidth, int iHeight, float *pRects, int *pLit, int iMax );
+/* The on-screen controls, for drawing, in pixels (x, y, w, h; origin top-left)
+ * for a window of iWidth x iHeight: the pad panels of the current layout
+ * (0-4 P1 DownLeft..DownRight, 5-9 P2) and the two buttons (switch layout,
+ * Back/Operator menu), each with whether a finger is on it. The shell owns the
+ * layout so drawing and touch always agree. Returns the number of panels. */
+struct RIO_Android_Overlay
+{
+	int iNumPanels;
+	float fPanels[10][4];
+	int bPanelLit[10];
+	float fButtons[2][4];	/* 0 = switch layout, 1 = Back/Operator menu */
+	int bButtonLit[2];
+};
+int RIO_Android_GetOverlay( int iWidth, int iHeight, struct RIO_Android_Overlay *pOut );
 
 /* Open a URL in the browser. */
 int RIO_Android_OpenURL( const char *szUrl );
@@ -52,6 +61,10 @@ int RIO_Android_OpenURL( const char *szUrl );
  * the same clock the engine's timers use. */
 enum { RIO_Android_KeyBackP1 = 10, RIO_Android_KeyBackP2, RIO_Android_KeyOperator, RIO_Android_NumKeys };
 void RIO_Android_PanelEvent( int iPanel, int bDown, double fTimestamp );
+
+/* Implemented by the engine: the keys the pads don't have, iKey =
+ * RIO_Android_KeyBackP1 / KeyBackP2 / KeyOperator. */
+void RIO_Android_KeyEvent( int iKey, int bDown, double fTimestamp );
 
 /* Like RIO_Android_PanelEvent, but from a gesture on the game picture (swipe =
  * DownLeft/DownRight steps, tap = Center). Ignored during gameplay. */

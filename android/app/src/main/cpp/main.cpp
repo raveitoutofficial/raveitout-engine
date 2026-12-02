@@ -18,6 +18,9 @@
 #include <signal.h>
 #include <unwind.h>
 #include <android/native_window.h>
+#include <android/configuration.h>
+#include <jni.h>
+#include <time.h>
 #include <android_native_app_glue.h>
 #include <unistd.h>
 #include <algorithm>
@@ -111,64 +114,167 @@ void GameThread() {
     if (g_pApp) ANativeActivity_finish(g_pApp->activity);
 }
 
-// ---- touch ------------------------------------------------------------------
+// ---- touch: pad layouts and buttons (a port of the iPad's RIOPanelView) ------
+// Four layouts like the iPad: 1P row, 1P pad, 2P/Doubles rows, 2P/Doubles pads.
+// Panels 0-4 = P1 DownLeft, UpLeft, Center, UpRight, DownRight; 5-9 = P2.
+// Two buttons top right: switch layout, and a menu with the keys the pads don't
+// have (Back P1, Back P2, Operator). The engine draws all of it from the same
+// rectangles (RIO_Android_GetOverlay), so what you see is what you can press.
+enum Layout { k1PRow, k1PPad, k1PSplit, k2PRow, k2PPads, kNumLayouts };
+const char *LayoutName(int l) {
+    switch (l) {
+    case k1PRow: return "1P · Row";
+    case k1PPad: return "1P · Pad";
+    case k1PSplit: return "1P · Two thumbs";
+    case k2PRow: return "2P / Doubles · Row";
+    default: return "2P / Doubles · Pads";
+    }
+}
+constexpr int kMaxPanels = 10;
+std::atomic<int> g_iLayout{k1PRow};
+std::atomic<float> g_fDp{2.625f};   // pixels per dp (set from the configuration)
+
+struct Rect {
+    float x = 0, y = 0, w = 0, h = 0;
+    bool Contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+// Panel rectangles for a layout, in window pixels. Same rules as the iPad.
+int ComputePanels(int layout, float W, float H, Rect out[kMaxPanels]) {
+    const float dp = g_fDp, gap = 8 * dp;
+    // The strip under the 16:9 game picture; if there is hardly any (a wide
+    // phone in landscape: the game fills the height), the pads cover the
+    // bottom of the game instead.
+    float gh = H;
+    if (W / H < 16.0f / 9.0f) gh = W * 9.0f / 16.0f;
+    float strip = H - ((H - gh) / 2 + gh);
+    const bool cover = strip < H * 0.18f;
+    if (cover) strip = H * 0.26f;
+    // Off the bottom edge: a swipe up from there is the Home gesture.
+    const float lift = std::max(30 * dp, H * 0.06f);
+    const float Hb = H - lift + gap;
+    strip -= lift - gap;
+    auto row = [&](int first, float x0, float x1) {
+        const float w = (x1 - x0 - gap * 4) / 5, h = std::min(strip, w * 1.6f + gap);
+        for (int i = 0; i < 5; ++i) out[first + i] = Rect{x0 + i * (w + gap), Hb - h, w, h - gap};
+    };
+    // Like the real pad: tall corner arrows (277 x 337 mm), a smaller centre square.
+    auto pad = [&](int first, float x0, float size) {
+        const float y0 = Hb - gap - size;
+        const float u = (size - gap * 2) / 833, cw = (size - gap * 2) / 3;
+        const float ch = 337 * u, cs = 277 * u;
+        const float xr = x0 + size - cw, yb = y0 + size - ch;
+        out[first + 0] = Rect{x0, yb, cw, ch};                                    // DownLeft
+        out[first + 1] = Rect{x0, y0, cw, ch};                                    // UpLeft
+        out[first + 2] = Rect{x0 + (size - cs) / 2, y0 + (size - cs) / 2, cs, cs}; // Center
+        out[first + 3] = Rect{xr, y0, cw, ch};                                    // UpRight
+        out[first + 4] = Rect{xr, yb, cw, ch};                                    // DownRight
+    };
+    switch (layout) {
+    case k1PRow: row(0, gap, W - gap); return 5;
+    // Pad-shaped layouts: in the strip on the iPad. On a phone in landscape
+    // the strip is only a band over the game, and a pad squeezed into it would
+    // be ~2 cm - make them half the screen tall instead: 1P in the middle, 2P
+    // in the bottom corners (over the black side strips as much as possible).
+    case k1PPad: {
+        const float g = cover ? std::min(H * 0.5f, W - gap * 2) : std::min(strip - gap * 2, W - gap * 2);
+        pad(0, (W - g) / 2, g); return 5;
+    }
+    // Two full-height pads, one per thumb, both playing player 1 (screen
+    // panels 5-9 press the same game panels as 0-4, see EnginePanel).
+    case k1PSplit: {
+        const float g = std::min(Hb - gap * 2 - 12 * dp, W / 2 - gap * 3);
+        pad(0, gap, g); pad(5, W - gap - g, g); return 10;
+    }
+    case k2PRow: row(0, gap, W / 2 - gap * 3); row(5, W / 2 + gap * 3, W - gap); return 10;
+    default: {
+        if (cover) {
+            const float g = std::min(H * 0.5f, W / 2 - gap * 3);
+            pad(0, gap, g); pad(5, W - gap - g, g); return 10;
+        }
+        const float g = std::min(strip - gap * 2, W / 2 - gap * 3);
+        pad(0, W / 4 - g / 2, g); pad(5, W * 3 / 4 - g / 2, g); return 10;
+    }
+    }
+}
+
+// The two buttons, top right: [menu] [switch].
+enum { kButtonSwitch, kButtonMenu, kNumButtons };
+// Stacked in the black strip right of the game when there is one (a wide
+// phone in landscape), else side by side like the iPad.
+Rect ButtonRect(int b, float W, float H) {
+    const float dp = g_fDp, size = 56 * dp, m = 12 * dp;
+    const float side = W / H > 16.0f / 9.0f ? (W - H * 16.0f / 9.0f) / 2 : 0;
+    if (g_iLayout == k1PSplit) {   // the pads fill both sides: top middle, between them
+        Rect r{W / 2 + 4 * dp, m, size, size};
+        if (b == kButtonMenu) r.x = W / 2 - 4 * dp - size;
+        return r;
+    }
+    if (side >= size + m) {
+        Rect r{W - side / 2 - size / 2, m, size, size};
+        if (b == kButtonMenu) r.y += size + 8 * dp;
+        return r;
+    }
+    Rect r{W - size - m, m, size, size};
+    if (b == kButtonMenu) r.x -= size + 8 * dp;
+    return r;
+}
+
 // Each finger is a circle the size of its contact (like the iPad): it presses
 // every panel the circle overlaps, so a finger on the line between two panels
 // presses both, like a foot on a real pad, and it slides from panel to panel.
 // A touch that starts on no panel is a menu Center press instead.
-struct Finger { int32_t id = -1; unsigned mask = 0; bool menu = false; };
+struct Finger { int32_t id = -1; unsigned mask = 0; bool menu = false; int button = -1; };
 Finger g_Fingers[10];
+std::atomic<int> g_PanelFingers[kMaxPanels];   // per pad on screen (lighting)
+std::atomic<int> g_GameFingers[kMaxPanels];    // per game panel (press/release)
+
+// The game panel a screen pad presses: the same, except in "two thumbs" where
+// both pads are player 1.
+int EnginePanel(int i) { return g_iLayout == k1PSplit ? i % 5 : i; }
+std::atomic<int> g_ButtonFingers[kNumButtons];
 
 Finger *FindFinger(int32_t id, bool create) {
     for (auto &f : g_Fingers) if (f.id == id) return &f;
     if (!create) return nullptr;
-    for (auto &f : g_Fingers) if (f.id == -1) { f = Finger{id, 0, false}; return &f; }
+    for (auto &f : g_Fingers) if (f.id == -1) { f = Finger{}; f.id = id; return &f; }
     return nullptr;
 }
 
-// The pads: a row of five along the bottom (DownLeft, UpLeft, Center, UpRight,
-// DownRight), a fifth of the screen tall, lifted off the bottom edge - a finger
-// sliding up from there is Android's Home gesture. The engine draws them from
-// the same rectangles (RIO_Android_GetPanels).
-struct Rect { float x, y, w, h; };
-Rect PanelRect(int i, int w, int h) {
-    const float gap = h * 0.012f, lift = h * 0.06f;   // lift: keep in step with RaveItOutActivity
-    const float ph = h * 0.20f, pw = (w - gap * (kPanels + 1)) / kPanels;
-    return Rect{gap + i * (pw + gap), h - lift - ph, pw, ph};
-}
-
-// Every panel the contact circle overlaps (bit i = panel i).
 unsigned PanelsAt(float x, float y, float rad, int w, int h) {
     if (w <= 0 || h <= 0) return 0;
+    Rect r[kMaxPanels];
+    const int n = ComputePanels(g_iLayout, w, h, r);
     unsigned mask = 0;
-    for (int i = 0; i < kPanels; ++i) {
-        const Rect r = PanelRect(i, w, h);
-        const float dx = x - std::clamp(x, r.x, r.x + r.w);
-        const float dy = y - std::clamp(y, r.y, r.y + r.h);
+    for (int i = 0; i < n; ++i) {
+        const float dx = x - std::clamp(x, r[i].x, r[i].x + r[i].w);
+        const float dy = y - std::clamp(y, r[i].y, r[i].y + r[i].h);
         if (dx * dx + dy * dy <= rad * rad) mask |= 1u << i;
     }
     return mask;
 }
 
-// Contact radius from the touch size, kept between ~10 and ~40 pt like the iPad
-// (2.2-9% of the screen's short side), so even a fingertip spans the gaps.
-float ContactRadius(const AInputEvent *e, size_t p, int h) {
-    const float r = AMotionEvent_getTouchMajor(e, p) * 0.5f;
-    return std::clamp(r, h * 0.022f, h * 0.09f);
+// Contact radius from the touch size, kept between 10 and 40 dp like the iPad's
+// 10-40 pt, so even a fingertip spans the gaps between panels.
+float ContactRadius(const AInputEvent *e, size_t p) {
+    const float dp = g_fDp;
+    return std::clamp(AMotionEvent_getTouchMajor(e, p) * 0.5f, 10 * dp, 40 * dp);
 }
-
-std::atomic<int> g_PanelFingers[kPanels];   // fingers on each panel
 
 // A panel goes down when its first finger arrives and up when its last one
 // leaves, so two fingers on one panel don't release it early.
 void SetFingerPanels(Finger &f, unsigned mask, double t) {
     const unsigned changed = mask ^ f.mask;
-    for (int i = 0; i < kPanels; ++i) {
+    for (int i = 0; i < kMaxPanels; ++i) {
         if (!(changed & (1u << i))) continue;
         if (mask & (1u << i)) {
-            if (g_PanelFingers[i]++ == 0) RIO_Android_PanelEvent(i, 1, t);
+            ++g_PanelFingers[i];
+            const int e = EnginePanel(i);
+            if (g_GameFingers[e]++ == 0) RIO_Android_PanelEvent(e, 1, t);
         } else {
-            if (--g_PanelFingers[i] == 0) RIO_Android_PanelEvent(i, 0, t);
+            --g_PanelFingers[i];
+            const int e = EnginePanel(i);
+            if (--g_GameFingers[e] == 0) RIO_Android_PanelEvent(e, 0, t);
         }
     }
     f.mask = mask;
@@ -177,7 +283,72 @@ void SetFingerPanels(Finger &f, unsigned mask, double t) {
 void ReleaseFinger(Finger &f, double t) {
     SetFingerPanels(f, 0, t);
     if (f.menu) RIO_Android_MenuEvent(2, 0, t);
+    if (f.button >= 0) --g_ButtonFingers[f.button];
     f = Finger{};
+}
+
+void ReleaseAll(double t) {
+    for (auto &f : g_Fingers) if (f.id != -1) ReleaseFinger(f, t);
+}
+
+double NowSeconds() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+// A short press of a cabinet key (Back P1 / Back P2 / Operator), like tapping
+// it on a keyboard.
+void TapKey(int key) {
+    RIO_Android_KeyEvent(key, 1, NowSeconds());
+    std::thread([key] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        RIO_Android_KeyEvent(key, 0, NowSeconds());
+    }).detach();
+}
+
+// ---- Java (RaveItOutActivity): the layout toast and the Back/Operator menu --
+// Called on the android_main thread; the Java side moves to its UI thread.
+JNIEnv *ActivityEnv() {
+    thread_local JNIEnv *s_pEnv = nullptr;   // each activity has its own android_main thread
+    if (!s_pEnv && g_pApp) g_pApp->activity->vm->AttachCurrentThread(&s_pEnv, nullptr);
+    return s_pEnv;
+}
+
+void CallActivity(const char *method, const char *sig, const char *text = nullptr) {
+    JNIEnv *env = ActivityEnv();
+    if (!env || !g_pApp) return;
+    jobject act = g_pApp->activity->clazz;
+    jclass cls = env->GetObjectClass(act);
+    jmethodID m = env->GetMethodID(cls, method, sig);
+    if (m) {
+        if (text) {
+            jstring s = env->NewStringUTF(text);
+            env->CallVoidMethod(act, m, s);
+            env->DeleteLocalRef(s);
+        } else {
+            env->CallVoidMethod(act, m);
+        }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(cls);
+}
+
+std::string LayoutFile() { return g_sDataDir + "/Save/AndroidPadLayout.txt"; }
+
+void LoadLayout() {
+    if (FILE *f = fopen(LayoutFile().c_str(), "r")) {
+        int l = 0;
+        if (fscanf(f, "%d", &l) == 1 && l >= 0 && l < kNumLayouts) g_iLayout = l;
+        fclose(f);
+    }
+}
+
+void NextLayout(double t) {
+    ReleaseAll(t);
+    g_iLayout = (g_iLayout + 1) % kNumLayouts;
+    if (FILE *f = fopen(LayoutFile().c_str(), "w")) { fprintf(f, "%d\n", g_iLayout.load()); fclose(f); }
+    CallActivity("showMessage", "(Ljava/lang/String;)V", LayoutName(g_iLayout));
 }
 
 int32_t HandleInput(android_app *app, AInputEvent *event) {
@@ -188,9 +359,9 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
         if (AKeyEvent_getKeyCode(event) != AKEYCODE_BACK) return 0;
         const int a = AKeyEvent_getAction(event);
         if (a == AKEY_EVENT_ACTION_DOWN && AKeyEvent_getRepeatCount(event) == 0)
-            RIO_Android_PanelEvent(RIO_Android_KeyBackP1, 1, t);
+            RIO_Android_KeyEvent(RIO_Android_KeyBackP1, 1, t);
         else if (a == AKEY_EVENT_ACTION_UP)
-            RIO_Android_PanelEvent(RIO_Android_KeyBackP1, 0, t);
+            RIO_Android_KeyEvent(RIO_Android_KeyBackP1, 0, t);
         return 1;   // don't let Android close the app
     }
     if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_MOTION || !app->window) return 0;
@@ -205,8 +376,12 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
     case AMOTION_EVENT_ACTION_POINTER_DOWN: {
         Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), true);
         if (!f) break;
-        const unsigned mask = PanelsAt(AMotionEvent_getX(event, idx), AMotionEvent_getY(event, idx),
-                                       ContactRadius(event, idx, h), w, h);
+        const float x = AMotionEvent_getX(event, idx), y = AMotionEvent_getY(event, idx);
+        for (int b = 0; b < kNumButtons; ++b) {
+            if (ButtonRect(b, w, h).Contains(x, y)) { f->button = b; ++g_ButtonFingers[b]; break; }
+        }
+        if (f->button >= 0) break;   // acts on release, like a button
+        const unsigned mask = PanelsAt(x, y, ContactRadius(event, idx), w, h);
         if (mask) SetFingerPanels(*f, mask, t);
         else { f->menu = true; RIO_Android_MenuEvent(2, 1, t); }
         break;
@@ -214,17 +389,24 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
     case AMOTION_EVENT_ACTION_MOVE:
         for (size_t p = 0; p < AMotionEvent_getPointerCount(event); ++p) {
             Finger *f = FindFinger(AMotionEvent_getPointerId(event, p), false);
-            if (f && !f->menu)
+            if (f && !f->menu && f->button < 0)
                 SetFingerPanels(*f, PanelsAt(AMotionEvent_getX(event, p), AMotionEvent_getY(event, p),
-                                             ContactRadius(event, p, h), w, h), t);
+                                             ContactRadius(event, p), w, h), t);
         }
         break;
     case AMOTION_EVENT_ACTION_UP:
     case AMOTION_EVENT_ACTION_POINTER_UP:
-        if (Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), false)) ReleaseFinger(*f, t);
+        if (Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), false)) {
+            const int b = f->button;
+            const bool inside = b >= 0 &&
+                ButtonRect(b, w, h).Contains(AMotionEvent_getX(event, idx), AMotionEvent_getY(event, idx));
+            ReleaseFinger(*f, t);
+            if (inside && b == kButtonSwitch) NextLayout(t);
+            else if (inside && b == kButtonMenu) CallActivity("showKeysMenu", "()V");
+        }
         break;
     case AMOTION_EVENT_ACTION_CANCEL:
-        for (auto &f : g_Fingers) if (f.id != -1) ReleaseFinger(f, t);
+        ReleaseAll(t);
         break;
     }
     return 1;
@@ -299,15 +481,28 @@ extern "C" int RIO_Android_WaitWhileInactive(void) {
     return 1;
 }
 
-extern "C" int RIO_Android_GetPanels(int w, int h, float *pRects, int *pLit, int iMax) {
-    const int n = std::min(iMax, kPanels);
-    for (int i = 0; i < n; ++i) {
-        const Rect r = PanelRect(i, w, h);
-        pRects[i * 4 + 0] = r.x; pRects[i * 4 + 1] = r.y;
-        pRects[i * 4 + 2] = r.w; pRects[i * 4 + 3] = r.h;
-        pLit[i] = g_PanelFingers[i].load() > 0;
+extern "C" int RIO_Android_GetOverlay(int w, int h, struct RIO_Android_Overlay *o) {
+    if (w <= 0 || h <= 0) return 0;
+    Rect r[kMaxPanels];
+    o->iNumPanels = ComputePanels(g_iLayout, w, h, r);
+    for (int i = 0; i < o->iNumPanels; ++i) {
+        o->fPanels[i][0] = r[i].x; o->fPanels[i][1] = r[i].y;
+        o->fPanels[i][2] = r[i].w; o->fPanels[i][3] = r[i].h;
+        o->bPanelLit[i] = g_PanelFingers[i].load() > 0;
     }
-    return n;
+    for (int b = 0; b < kNumButtons; ++b) {
+        const Rect br = ButtonRect(b, w, h);
+        o->fButtons[b][0] = br.x; o->fButtons[b][1] = br.y;
+        o->fButtons[b][2] = br.w; o->fButtons[b][3] = br.h;
+        o->bButtonLit[b] = g_ButtonFingers[b].load() > 0;
+    }
+    return o->iNumPanels;
+}
+
+// From RaveItOutActivity's Back/Operator menu (UI thread).
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_raveitoutofficial_raveitout_RaveItOutActivity_nativeKey(JNIEnv *, jobject, jint key) {
+    if (key >= RIO_Android_KeyBackP1 && key < RIO_Android_NumKeys) TapKey(key);
 }
 
 extern "C" int RIO_Android_OpenURL(const char *) { return 0; }   // TODO: Intent via JNI
@@ -319,6 +514,9 @@ void android_main(android_app *app) {
     {
         std::lock_guard<std::mutex> l(g_Lock);
         g_pApp = app;
+        const int32_t dpi = AConfiguration_getDensity(app->config);
+        if (dpi > 0 && dpi != ACONFIGURATION_DENSITY_ANY && dpi != ACONFIGURATION_DENSITY_NONE)
+            g_fDp = dpi / 160.0f;
         g_bResumed = g_bFocused = false;
     }
 
@@ -333,6 +531,7 @@ void android_main(android_app *app) {
         StartLogPipe();
         for (int sig : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) signal(sig, CrashSignal);
         LOGI("Rave It Out (Android) starting; data dir %s", g_sDataDir.c_str());
+        LoadLayout();
         std::thread game(GameThread);
         game.detach();   // sm_main exits the process itself on quit
     } else {

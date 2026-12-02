@@ -147,3 +147,14 @@ hides the system bars with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`: a palm swipe
 bottom edge only peeks the bars in, leaving needs a second swipe. It also excludes the pad row
 from the left/right Back-edge gestures. The bottom Home gesture itself can't be excluded on
 Android. Launch with `am start -n io.github.raveitoutofficial.raveitout/.RaveItOutActivity`.
+
+**Pad layouts + menu (2026-12-02):** the switch button (3x3 grid, top right) cycles five layouts,
+saved in `Save/AndroidPadLayout.txt`: *1P Row*, *1P Pad* (half the screen tall, centred),
+*1P Two thumbs* (a full-height pad on each side, both play player 1 - screen pads 5-9 press game
+panels 0-4, `EnginePanel` in main.cpp), *2P / Doubles Row*, *2P / Doubles Pads* (bottom corners).
+The "..." button opens Back (Player 1), Back (Player 2) and Operator Menu (a Java dialog that calls
+`nativeKey`). On a wide phone the buttons stack in the black strip right of the game; in Two
+thumbs they sit top middle, between the pads. The Back key now really works (it went through the
+panel call, which drops keys >= 10).
+Known: right after `adb install`, the app can come up black (game thread waiting on the glue
+pipe after Android relaunches the activity); `am force-stop` and start again.
