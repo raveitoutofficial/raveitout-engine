@@ -467,8 +467,11 @@ void Model::DrawMesh( int i ) const
 {
 	const msMesh *pMesh = &m_pGeometry->m_Meshes[i];
 
-	// apply mesh-specific bone (if any)
-	if( pMesh->m_iBoneIndex != -1 )
+	// apply mesh-specific bone (if any). A mesh can name a bone while no
+	// animation (hence no bones) is loaded, e.g. the rio-3d noteskin; reading
+	// past m_vpBones then used garbage (and crashed on Android).
+	const bool bBone = pMesh->m_iBoneIndex >= 0 && pMesh->m_iBoneIndex < (int) m_vpBones.size();
+	if( bBone )
 	{
 		DISPLAY->PushMatrix();
 
@@ -480,7 +483,7 @@ void Model::DrawMesh( int i ) const
 	const RageCompiledGeometry* TempGeometry = m_pTempGeometry ? m_pTempGeometry : m_pGeometry->m_pCompiledGeometry;
 	DISPLAY->DrawCompiledGeometry( TempGeometry, i, m_pGeometry->m_Meshes );
 
-	if( pMesh->m_iBoneIndex != -1 )
+	if( bBone )
 		DISPLAY->PopMatrix();
 }
 

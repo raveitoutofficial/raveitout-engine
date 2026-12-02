@@ -15,7 +15,9 @@
 #include <GLES2/gl2ext.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstddef>
+#include <cstring>
 #include <map>
 #include <vector>
 
@@ -193,12 +195,49 @@ namespace
 
 static RageDisplay_GLES3 *g_pGLES3 = NULL;
 
+/* Android performance hints (ADPF, API 33+): tell the system the frame
+ * target and how long each frame's work took, so it moves the game thread to
+ * a fast core / raises the clock before frames run late. Without it the
+ * scheduler sees a light load and parks us on slow cores, which showed up as
+ * 9-11 ms frames on screens that need ~2 ms. Loaded at run time (minSdk 31). */
+#include <dlfcn.h>
+#include <unistd.h>
+namespace
+{
+	struct PerfHint
+	{
+		typedef void *(*GetManager)();
+		typedef void *(*CreateSession)( void *, const int32_t *, size_t, int64_t );
+		typedef int (*ReportFn)( void *, int64_t );
+		ReportFn report = NULL;
+		void *session = NULL;
+
+		void Start( double fTargetSeconds )
+		{
+			void *lib = dlopen( "libandroid.so", RTLD_NOW );
+			if( !lib ) return;
+			GetManager getManager = (GetManager) dlsym( lib, "APerformanceHint_getManager" );
+			CreateSession create = (CreateSession) dlsym( lib, "APerformanceHint_createSession" );
+			report = (ReportFn) dlsym( lib, "APerformanceHint_reportActualWorkDuration" );
+			void *mgr = getManager ? getManager() : NULL;
+			const int32_t tid = gettid();
+			if( mgr && create && report )
+				session = create( mgr, &tid, 1, (int64_t) (fTargetSeconds * 1e9) );
+			LOG->Info( "GLES3: performance hint session %s", session ? "on" : "unavailable" );
+		}
+		void Report( double fSeconds )
+		{
+			if( session && fSeconds > 0 )
+				report( session, (int64_t) (fSeconds * 1e9) );
+		}
+	} g_PerfHint;
+}
+
 struct RageDisplay_GLES3::Impl
 {
 	LowLevelWindow_Android *pWind = NULL;
 	GLuint program = 0;
 	GLint uniforms[NUM_UNIFORMS] = {};
-	GLuint vao = 0, vbo = 0;
 	GLuint samplers[2][2][2] = {};	// [linear][wrap][mips]
 	GLuint whiteTex = 0;
 	float maxAniso = 1.0f;
@@ -226,6 +265,118 @@ struct RageDisplay_GLES3::Impl
 	bool lightOn = false;
 	RageColor lightAmbient, lightDiffuse, lightSpecular;
 	RageVector3 lightDir = RageVector3(0,0,1);
+
+	/* Vertex buffers: every draw gets its own small buffer (with its own VAO,
+	 * so switching costs one bind). A buffer is only refilled once the GPU has
+	 * finished the frame that last used it (fence), so writing never stalls.
+	 * (A single mapped ring buffer stalled 10-30 ms per frame on PowerVR.) */
+	struct Slot { GLuint vao = 0, vbo = 0; GLsizeiptr cap = 0; };
+	enum { NUM_FRAMES = 4 };
+	std::vector<Slot> slots[NUM_FRAMES];
+	GLsync fence[NUM_FRAMES] = {};
+	int frame = 0, used = 0;
+
+	void NextFrame()
+	{
+		fence[frame] = glFenceSync( GL_SYNC_GPU_COMMANDS_COMPLETE, 0 );
+		frame = (frame + 1) % NUM_FRAMES;
+		used = 0;
+		if( fence[frame] )
+		{
+			// Normally long done; this only waits if the GPU is 4 frames behind.
+			glClientWaitSync( fence[frame], GL_SYNC_FLUSH_COMMANDS_BIT, 100000000 );
+			glDeleteSync( fence[frame] );
+			fence[frame] = 0;
+		}
+	}
+
+	/* Puts vertices in this frame's next buffer and binds its VAO. */
+	void PutVerts( const void *p, GLsizeiptr bytes )
+	{
+		std::vector<Slot> &v = slots[frame];
+		if( used == (int) v.size() )
+		{
+			Slot sl;
+			glGenVertexArrays( 1, &sl.vao );
+			glGenBuffers( 1, &sl.vbo );
+			glBindVertexArray( sl.vao );
+			glBindBuffer( GL_ARRAY_BUFFER, sl.vbo );
+			const GLsizei stride = sizeof(GVert);
+			glEnableVertexAttribArray( 0 );
+			glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, p) );
+			glEnableVertexAttribArray( 1 );
+			glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, n) );
+			glEnableVertexAttribArray( 2 );
+			glVertexAttribPointer( 2, 2, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, t) );
+			glEnableVertexAttribArray( 3 );
+			glVertexAttribPointer( 3, 2, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, tms) );
+			glEnableVertexAttribArray( 4 );
+			glVertexAttribPointer( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void *) offsetof(GVert, c) );
+			v.push_back( sl );
+		}
+		Slot &sl = v[used++];
+		glBindVertexArray( sl.vao );
+		glBindBuffer( GL_ARRAY_BUFFER, sl.vbo );
+		if( bytes > sl.cap )
+		{
+			sl.cap = std::max<GLsizeiptr>( bytes, 4096 );
+			glBufferData( GL_ARRAY_BUFFER, sl.cap, NULL, GL_DYNAMIC_DRAW );
+		}
+		glBufferSubData( GL_ARRAY_BUFFER, 0, bytes, p );
+	}
+
+	/* What GL currently has, so unchanged state isn't sent again. */
+	int ui[NUM_UNIFORMS];			// int uniforms (INT_MIN = unknown)
+	float uf[NUM_UNIFORMS][16];		// float/vec/matrix uniforms
+	bool ufValid[NUM_UNIFORMS] = {};
+	int curBlend = -1;
+	int curDepthTest = -1, curDepthFunc = -1, curDepthMask = -1;
+	float curZBias = -1;
+	int curCull = -1;
+	GLuint curTex[NUM_UNITS], curSmp[NUM_UNITS];
+	int curActiveUnit = -1;
+
+	void ResetStateCache()
+	{
+		for( int i = 0; i < NUM_UNIFORMS; ++i ) { ui[i] = INT_MIN; ufValid[i] = false; }
+		curBlend = curDepthTest = curDepthFunc = curDepthMask = curCull = curActiveUnit = -1;
+		curZBias = -1;
+		for( int t = 0; t < NUM_UNITS; ++t ) { curTex[t] = ~0u; curSmp[t] = ~0u; }
+	}
+	void U1i( int u, int v )
+	{
+		if( ui[u] == v ) return;
+		ui[u] = v;
+		glUniform1i( uniforms[u], v );
+	}
+	void UF( int u, const float *v, int n )
+	{
+		if( ufValid[u] && memcmp( uf[u], v, n * sizeof(float) ) == 0 ) return;
+		memcpy( uf[u], v, n * sizeof(float) );
+		ufValid[u] = true;
+		switch( n )
+		{
+		case 1: glUniform1f( uniforms[u], v[0] ); break;
+		case 3: glUniform3fv( uniforms[u], 1, v ); break;
+		case 4: glUniform4fv( uniforms[u], 1, v ); break;
+		default: glUniformMatrix4fv( uniforms[u], 1, GL_FALSE, v ); break;
+		}
+	}
+	void Color( int u, const RageColor &c ) { const float f[4] = { c.r, c.g, c.b, c.a }; UF( u, f, 4 ); }
+	void DepthMask( bool b ) { if( curDepthMask != (int) b ) { curDepthMask = b; ::glDepthMask( b ? GL_TRUE : GL_FALSE ); } }
+	void BindTex( int t, GLuint tex, GLuint smp )
+	{
+		if( curTex[t] != tex )
+		{
+			if( curActiveUnit != t ) { curActiveUnit = t; glActiveTexture( GL_TEXTURE0 + t ); }
+			glBindTexture( GL_TEXTURE_2D, tex );
+			curTex[t] = tex;
+		}
+		if( curSmp[t] != smp ) { glBindSampler( t, smp ); curSmp[t] = smp; }
+	}
+	// Texture uploads bind on unit 0 behind the cache's back.
+	void TouchUnit0() { curActiveUnit = 0; curTex[0] = ~0u; }
+
 };
 
 /* ---- compiled geometry (3D models) ------------------------------------- */
@@ -284,8 +435,11 @@ RageDisplay_GLES3::~RageDisplay_GLES3()
 	if( m->whiteTex ) glDeleteTextures( 1, &m->whiteTex );
 	for( int a = 0; a < 2; ++a ) for( int b = 0; b < 2; ++b ) for( int c = 0; c < 2; ++c )
 		if( m->samplers[a][b][c] ) glDeleteSamplers( 1, &m->samplers[a][b][c] );
-	if( m->vbo ) glDeleteBuffers( 1, &m->vbo );
-	if( m->vao ) glDeleteVertexArrays( 1, &m->vao );
+	for( auto &v : m->slots ) for( auto &sl : v )
+	{
+		glDeleteBuffers( 1, &sl.vbo );
+		glDeleteVertexArrays( 1, &sl.vao );
+	}
 	if( m->program ) glDeleteProgram( m->program );
 	delete m->pWind;
 	delete m;
@@ -344,22 +498,7 @@ RString RageDisplay_GLES3::Init( const VideoModeParams &p, bool bAllowUnaccelera
 	glUniform1i( m->uniforms[U_TEX0], 0 );
 	glUniform1i( m->uniforms[U_TEX1], 1 );
 
-	// One streaming vertex buffer, re-filled (orphaned) for every draw.
-	glGenVertexArrays( 1, &m->vao );
-	glBindVertexArray( m->vao );
-	glGenBuffers( 1, &m->vbo );
-	glBindBuffer( GL_ARRAY_BUFFER, m->vbo );
-	const GLsizei stride = sizeof(GVert);
-	glEnableVertexAttribArray( 0 );
-	glVertexAttribPointer( 0, 3, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, p) );
-	glEnableVertexAttribArray( 1 );
-	glVertexAttribPointer( 1, 3, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, n) );
-	glEnableVertexAttribArray( 2 );
-	glVertexAttribPointer( 2, 2, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, t) );
-	glEnableVertexAttribArray( 3 );
-	glVertexAttribPointer( 3, 2, GL_FLOAT, GL_FALSE, stride, (void *) offsetof(GVert, tms) );
-	glEnableVertexAttribArray( 4 );
-	glVertexAttribPointer( 4, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void *) offsetof(GVert, c) );
+	// Vertex buffers are created on demand (Impl::PutVerts).
 
 	const char *ext = (const char *) glGetString( GL_EXTENSIONS );
 	if( ext && strstr( ext, "GL_EXT_texture_filter_anisotropic" ) )
@@ -394,6 +533,9 @@ RString RageDisplay_GLES3::Init( const VideoModeParams &p, bool bAllowUnaccelera
 
 	glFrontFace( GL_CCW );
 	glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
+	glEnable( GL_BLEND );	// always on; every blend mode is expressed as factors
+	m->ResetStateCache();
+	m->TouchUnit0();
 
 	LOG->Info( "GLES3: %s / %s / %s; max texture %d, anisotropy %.0fx",
 		(const char *) glGetString(GL_VENDOR), (const char *) glGetString(GL_RENDERER),
@@ -458,7 +600,7 @@ bool RageDisplay_GLES3::BeginFrame()
 	glViewport( 0, 0, w, h );
 	glClearColor( 0, 0, 0, 1 );
 	glClearDepthf( 1.0f );
-	glDepthMask( GL_TRUE );
+	m->DepthMask( true );
 	glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 	int gx, gy, gw, gh;
 	LowLevelWindow_Android::GameRect( w, h, gx, gy, gw, gh );
@@ -469,16 +611,30 @@ bool RageDisplay_GLES3::BeginFrame()
 
 void RageDisplay_GLES3::EndFrame()
 {
-	// Work time for the FPS/timing log, measured before any waiting.
+	// Work time (for the FPS log and the performance hint): from the end of the
+	// last frame's buffer wait to here.
 	static RageTimer s_AfterSwap;
-	RageDisplay::NoteFrameWork( s_AfterSwap.PeekDeltaTime(), GetActualVideoModeParams().rate );
+	static bool s_bHintStarted = false;
+	const int iRate = GetActualVideoModeParams().rate;
+	if( !s_bHintStarted )
+	{
+		s_bHintStarted = true;
+		g_PerfHint.Start( 1.0 / std::max( iRate, 1 ) );
+	}
+	const float fWork = s_AfterSwap.PeekDeltaTime();
+	g_PerfHint.Report( fWork );
+	RageDisplay::NoteFrameWork( fWork, iRate );
 
 	FrameLimitBeforeVsync( GetActualVideoModeParams().rate );
-	m->pWind->SwapBuffers();	// vsync'd; also waits here while the app is paused
+	m->NextFrame();
+	m->pWind->SwapBuffers();	// queues the frame; also waits here while the app is paused
 	FrameLimitAfterVsync();
-	s_AfterSwap.Touch();
 
+	/* Reading the surface size waits until Android hands back a free buffer,
+	 * i.e. this is where the wait for the next refresh happens (~7 ms of an
+	 * idle 8.3 ms frame). Start timing the next frame's work after it. */
 	m->pWind->Update();
+	s_AfterSwap.Touch();
 	RageDisplay::EndFrame();
 }
 
@@ -507,7 +663,6 @@ static void ApplyBlend( BlendMode mode )
 	case BLEND_NO_EFFECT:	sRGB = GL_ZERO; dRGB = GL_ONE; sA = GL_ZERO; dA = GL_ONE; break;
 	default:				sRGB = GL_SRC_ALPHA; dRGB = GL_ONE_MINUS_SRC_ALPHA; break;
 	}
-	glEnable( GL_BLEND );
 	glBlendFuncSeparate( sRGB, dRGB, sA, dA );
 }
 
@@ -517,74 +672,93 @@ void RageDisplay_GLES3::DrawModelTriangles( const void *pVerts, int iNumVerts )
 {
 	if( iNumVerts <= 0 )
 		return;
-	const GLint *u = m->uniforms;
+	Impl &g = *m;
 
-	glBindVertexArray( m->vao );
-	glBindBuffer( GL_ARRAY_BUFFER, m->vbo );
-	glBufferData( GL_ARRAY_BUFFER, (GLsizeiptr) iNumVerts * sizeof(GVert), pVerts, GL_STREAM_DRAW );
+	g.PutVerts( pVerts, (GLsizeiptr) iNumVerts * sizeof(GVert) );
 
 	RageMatrix proj, mv;
 	RageMatrixMultiply( &proj, GetCentering(), GetProjectionTop() );
 	RageMatrixMultiply( &mv, GetViewTop(), GetWorldTop() );
-	glUniformMatrix4fv( u[U_PROJ], 1, GL_FALSE, &proj.m[0][0] );
-	glUniformMatrix4fv( u[U_MODELVIEW], 1, GL_FALSE, &mv.m[0][0] );
-	glUniformMatrix4fv( u[U_TEXMATRIX], 1, GL_FALSE, &GetTextureTop()->m[0][0] );
-	glUniform1i( u[U_LIGHTING], m->lighting ? 1 : 0 );
-	glUniform1i( u[U_SPHERE0], m->sphere[0] ? 1 : 0 );
-	glUniform1i( u[U_SPHERE1], m->sphere[1] ? 1 : 0 );
-	if( m->lighting )
+	g.UF( U_PROJ, &proj.m[0][0], 16 );
+	g.UF( U_MODELVIEW, &mv.m[0][0], 16 );
+	g.UF( U_TEXMATRIX, &GetTextureTop()->m[0][0], 16 );
+	g.U1i( U_LIGHTING, g.lighting ? 1 : 0 );
+	g.U1i( U_SPHERE0, g.sphere[0] ? 1 : 0 );
+	g.U1i( U_SPHERE1, g.sphere[1] ? 1 : 0 );
+	if( g.lighting )
 	{
-		Color4( u[U_MAT_EMISSIVE], m->matEmissive );
-		Color4( u[U_MAT_AMBIENT], m->matAmbient );
-		Color4( u[U_MAT_DIFFUSE], m->matDiffuse );
-		Color4( u[U_MAT_SPECULAR], m->matSpecular );
-		glUniform1f( u[U_MAT_SHININESS], m->matShininess );
-		glUniform1i( u[U_LIGHT_ON], m->lightOn ? 1 : 0 );
-		Color4( u[U_LIGHT_AMBIENT], m->lightAmbient );
-		Color4( u[U_LIGHT_DIFFUSE], m->lightDiffuse );
-		Color4( u[U_LIGHT_SPECULAR], m->lightSpecular );
-		glUniform3f( u[U_LIGHT_DIR], m->lightDir.x, m->lightDir.y, m->lightDir.z );
+		g.Color( U_MAT_EMISSIVE, g.matEmissive );
+		g.Color( U_MAT_AMBIENT, g.matAmbient );
+		g.Color( U_MAT_DIFFUSE, g.matDiffuse );
+		g.Color( U_MAT_SPECULAR, g.matSpecular );
+		g.UF( U_MAT_SHININESS, &g.matShininess, 1 );
+		g.U1i( U_LIGHT_ON, g.lightOn ? 1 : 0 );
+		g.Color( U_LIGHT_AMBIENT, g.lightAmbient );
+		g.Color( U_LIGHT_DIFFUSE, g.lightDiffuse );
+		g.Color( U_LIGHT_SPECULAR, g.lightSpecular );
+		const float dir[3] = { g.lightDir.x, g.lightDir.y, g.lightDir.z };
+		g.UF( U_LIGHT_DIR, dir, 3 );
 	}
 
 	for( int t = 0; t < NUM_UNITS; ++t )
 	{
-		GLuint tex = m->whiteTex;
-		GLuint smp = m->samplers[0][0][0];
-		auto it = m->textures.find( m->bound[t] );
-		const bool bOn = m->bound[t] != 0 && it != m->textures.end();
-		if( bOn )
+		GLuint tex = g.whiteTex;
+		GLuint smp = g.samplers[0][0][0];
+		bool bOn = false;
+		if( g.bound[t] != 0 )
 		{
-			tex = it->second.tex;
-			smp = m->samplers[it->second.bLinear][it->second.bWrap][it->second.bMips];
+			auto it = g.textures.find( g.bound[t] );
+			if( it != g.textures.end() )
+			{
+				bOn = true;
+				tex = it->second.tex;
+				smp = g.samplers[it->second.bLinear][it->second.bWrap][it->second.bMips];
+			}
 		}
-		const int mode = m->texMode[t] == TextureMode_Add ? 1 : (m->texMode[t] == TextureMode_Glow ? 2 : 0);
-		glUniform1i( u[t == 0 ? U_TEXON0 : U_TEXON1], bOn ? 1 : 0 );
-		glUniform1i( u[t == 0 ? U_TEXMODE0 : U_TEXMODE1], mode );
-		glActiveTexture( GL_TEXTURE0 + t );
-		glBindTexture( GL_TEXTURE_2D, tex );
-		glBindSampler( t, smp );
+		const int mode = g.texMode[t] == TextureMode_Add ? 1 : (g.texMode[t] == TextureMode_Glow ? 2 : 0);
+		g.U1i( t == 0 ? U_TEXON0 : U_TEXON1, bOn ? 1 : 0 );
+		g.U1i( t == 0 ? U_TEXMODE0 : U_TEXMODE1, mode );
+		// An unused unit keeps whatever it had; the shader doesn't sample it.
+		if( bOn || t == 0 )
+			g.BindTex( t, tex, smp );
 	}
-	glUniform1i( u[U_ALPHATEST], m->alphaTest ? 1 : 0 );
+	g.U1i( U_ALPHATEST, g.alphaTest ? 1 : 0 );
 
-	ApplyBlend( m->blend );
+	if( g.curBlend != (int) g.blend )
+	{
+		g.curBlend = g.blend;
+		ApplyBlend( g.blend );
+	}
 
 	// GL semantics: with the depth test off, nothing is written either.
-	if( m->zTest == ZTEST_OFF )
-		glDisable( GL_DEPTH_TEST );
-	else
+	const int depthTest = g.zTest == ZTEST_OFF ? 0 : 1;
+	if( g.curDepthTest != depthTest )
 	{
-		glEnable( GL_DEPTH_TEST );
-		glDepthFunc( m->zTest == ZTEST_WRITE_ON_FAIL ? GL_GREATER : GL_LEQUAL );
-		glDepthMask( m->zWrite ? GL_TRUE : GL_FALSE );
+		g.curDepthTest = depthTest;
+		if( depthTest ) glEnable( GL_DEPTH_TEST ); else glDisable( GL_DEPTH_TEST );
 	}
-	glDepthRangef( 0.05f * m->zBias, 1.0f );
-
-	if( m->cull == CULL_NONE )
-		glDisable( GL_CULL_FACE );
-	else
+	if( depthTest )
 	{
-		glEnable( GL_CULL_FACE );
-		glCullFace( m->cull == CULL_BACK ? GL_BACK : GL_FRONT );
+		const int func = g.zTest == ZTEST_WRITE_ON_FAIL ? GL_GREATER : GL_LEQUAL;
+		if( g.curDepthFunc != func ) { g.curDepthFunc = func; glDepthFunc( func ); }
+		g.DepthMask( g.zWrite );
+	}
+	if( g.curZBias != g.zBias )
+	{
+		g.curZBias = g.zBias;
+		glDepthRangef( 0.05f * g.zBias, 1.0f );
+	}
+
+	const int cull = g.cull == CULL_NONE ? 0 : (g.cull == CULL_BACK ? 1 : 2);
+	if( g.curCull != cull )
+	{
+		if( cull == 0 ) glDisable( GL_CULL_FACE );
+		else
+		{
+			if( g.curCull <= 0 ) glEnable( GL_CULL_FACE );
+			glCullFace( cull == 1 ? GL_BACK : GL_FRONT );
+		}
+		g.curCull = cull;
 	}
 
 	glDrawArrays( GL_TRIANGLES, 0, iNumVerts );
@@ -759,6 +933,7 @@ unsigned RageDisplay_GLES3::CreateTexture( RagePixelFormat pixfmt, RageSurface *
 	Upload( src, 0, 0, src->w, src->h );
 	if( bOwned )
 		delete src;
+	m->TouchUnit0();
 
 	t.bMips = bGenerateMipMaps && (t.w > 1 || t.h > 1);
 	if( t.bMips )
@@ -783,6 +958,7 @@ void RageDisplay_GLES3::UpdateTexture( unsigned iTexHandle, RageSurface *img, in
 	Upload( src, xoffset, yoffset, width, height );
 	if( it->second.bMips )
 		glGenerateMipmap( GL_TEXTURE_2D );
+	m->TouchUnit0();
 	if( bOwned )
 		delete src;
 }
@@ -794,6 +970,9 @@ void RageDisplay_GLES3::DeleteTexture( unsigned iTexHandle )
 		return;
 	// GL keeps the texture alive until queued draws that use it are done.
 	glDeleteTextures( 1, &it->second.tex );
+	// GL unbinds a deleted texture and may hand its name out again.
+	for( int u = 0; u < NUM_UNITS; ++u )
+		if( m->curTex[u] == it->second.tex ) m->curTex[u] = ~0u;
 	m->textures.erase( it );
 	for( int u = 0; u < NUM_UNITS; ++u )
 		if( m->bound[u] == iTexHandle ) m->bound[u] = 0;
@@ -850,7 +1029,7 @@ void RageDisplay_GLES3::SetAlphaTest( bool b ) { m->alphaTest = b; }
 
 void RageDisplay_GLES3::ClearZBuffer()
 {
-	glDepthMask( GL_TRUE );
+	m->DepthMask( true );
 	glClear( GL_DEPTH_BUFFER_BIT );
 }
 

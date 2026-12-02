@@ -106,7 +106,8 @@ void GameThread() {
         g_iGameHolds = 0;
     }
     g_Changed.notify_all();
-    ANativeActivity_finish(g_pApp->activity);
+    std::lock_guard<std::mutex> l(g_Lock);
+    if (g_pApp) ANativeActivity_finish(g_pApp->activity);
 }
 
 // ---- touch ------------------------------------------------------------------
@@ -213,7 +214,9 @@ void HandleCmd(android_app *app, int32_t cmd) {
     case APP_CMD_PAUSE: g_bResumed = false; break;
     case APP_CMD_GAINED_FOCUS: g_bFocused = true; break;
     case APP_CMD_LOST_FOCUS: g_bFocused = false; break;
-    case APP_CMD_DESTROY: g_bQuit = true; break;
+    // DESTROY doesn't stop the game: Android can destroy this activity and
+    // create a new one in the same process (e.g. the post-update relaunch),
+    // and the new one takes over the running game (see android_main).
     default: break;
     }
     g_Changed.notify_all();
@@ -259,16 +262,30 @@ extern "C" int RIO_Android_OpenURL(const char *) { return 0; }   // TODO: Intent
 
 // ---- entry point ------------------------------------------------------------
 void android_main(android_app *app) {
-    g_pApp = app;
     app->onAppCmd = HandleCmd;
     app->onInputEvent = HandleInput;
-    g_sDataDir = app->activity->externalDataPath ? app->activity->externalDataPath : app->activity->internalDataPath;
-    StartLogPipe();
-    for (int sig : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) signal(sig, CrashSignal);
-    LOGI("Rave It Out (Android) starting; data dir %s", g_sDataDir.c_str());
+    {
+        std::lock_guard<std::mutex> l(g_Lock);
+        g_pApp = app;
+        g_bResumed = g_bFocused = false;
+    }
 
-    std::thread game(GameThread);
-    game.detach();   // sm_main exits the process itself on quit
+    // The game runs once per process. Android may destroy this activity and
+    // start a new one in the same process (after an install, systemui reopens
+    // the app while the first copy is still loading); the new activity just
+    // hands the running game its window.
+    static bool s_bStarted = false;
+    if (!s_bStarted) {
+        s_bStarted = true;
+        g_sDataDir = app->activity->externalDataPath ? app->activity->externalDataPath : app->activity->internalDataPath;
+        StartLogPipe();
+        for (int sig : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) signal(sig, CrashSignal);
+        LOGI("Rave It Out (Android) starting; data dir %s", g_sDataDir.c_str());
+        std::thread game(GameThread);
+        game.detach();   // sm_main exits the process itself on quit
+    } else {
+        LOGI("new activity; the game is already running");
+    }
 
     while (!app->destroyRequested) {
         int events;
@@ -278,7 +295,9 @@ void android_main(android_app *app) {
     }
     {
         std::lock_guard<std::mutex> l(g_Lock);
-        g_bQuit = true;
+        if (g_pApp == app) g_pApp = nullptr;
+        g_pWindow = nullptr;
+        g_bResumed = g_bFocused = false;
     }
     g_Changed.notify_all();
 }

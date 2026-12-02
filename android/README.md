@@ -65,8 +65,27 @@ game draws an exact 16:9 area (1920x1080) centred in the 2404x1080 window
 (`LowLevelWindow_Android::GameRect`), side strips free for touch pads - same idea as the iPad.
 The aspect is set right after PrefsManager loads (`ApplyAndroidScreenShape` in StepMania.cpp)
 because the theme caches SCREEN_WIDTH etc. when it loads, before the video mode exists.
-Open: videos (FFmpeg for the NDK), frame work ~10 ms (near the 8.3 ms budget; suspect one
-glBufferData per draw - batch/ring-buffer it), on-screen pads, portrait layout.
+Open: videos (FFmpeg for the NDK), on-screen pads, portrait layout.
+
+**Speed (2026-12-02, later):** the "~10 ms of work" was mostly the meter. Reading the EGL
+surface size right after the swap waits for a free buffer (= the vsync wait, ~7 ms); the work
+timer now starts after it. Real work: intro 1.5-2 ms, menus 2-4 ms, song select (4,800 vertices,
+carousel) 5-6 ms; 0 frames over the 8.3 ms budget. Also: vertices go into a pool of small
+buffers (one per draw, reused 4 frames later behind a fence) - a single mapped ring buffer with
+`GL_MAP_UNSYNCHRONIZED_BIT` *stalled 10-30 ms per frame on PowerVR*, don't go back to it;
+unchanged uniforms/GL state are skipped; an ADPF performance-hint session (API 33+, loaded with
+dlsym) keeps the game thread off slow cores. Remaining hitches are screen loads (270-390 ms on a
+transition) - see the "fast screen flow" goal. Profiling: `adb shell setprop
+security.perf_harden 0`, then `adb shell simpleperf record --app <pkg> -e cpu-clock -f 2000
+--duration 8 -o /data/local/tmp/perf.data` and `simpleperf report -i ... --sort comm,dso,symbol`.
+Wireless adb from Claude's shell needs the sandbox off (macOS local-network permission:
+"No route to host" even though `nc` reaches the port).
+
+**Shell:** after `adb install`, Android 17's systemui reopens the app while the first copy is
+still loading - a second `android_main` in the same process. The game now starts once per
+process and a new activity just hands it its window (two `sm_main`s crashed in Lua).
+**Model.cpp:** a mesh can name a bone while no animation is loaded (rio-3d noteskin) - reading
+past `m_vpBones` crashed on Android (scudo); bounds-checked. Same bug exists on the Mac branches.
 
 Earlier the same day: the engine ran on the Null renderer (black screen). Theme, 10 songs
 (0.24 s), noteskins and courses load; AAudio opens exclusive/low-latency at 48 kHz with a
