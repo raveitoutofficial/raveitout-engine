@@ -5,12 +5,12 @@
 
     <application
         android:label="Rave It Out"
-        android:hasCode="false"
+        android:hasCode="true"
         android:appCategory="game"
         android:isGame="true"
         android:theme="@style/Theme.RaveItOut">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".RaveItOutActivity"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="true"

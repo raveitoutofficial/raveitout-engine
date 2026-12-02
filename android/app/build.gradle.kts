@@ -1,5 +1,5 @@
-// Rave It Out for Android (android-port branch). Native-only app: the engine is
-// libraveitout.so, started by NativeActivity (no Java/Kotlin code).
+// Rave It Out for Android (android-port branch). The engine is libraveitout.so,
+// started by NativeActivity; RaveItOutActivity (Java) only adds immersive mode.
 plugins {
     id("com.android.application")
 }

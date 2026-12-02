@@ -18,5 +18,5 @@ echo "Phone: $ANDROID_SERIAL"
 APK=app/build/outputs/apk/${VARIANT:l}/app-${VARIANT:l}.apk
 adb install -r "$APK"
 [[ " $* " == *" --no-run "* ]] && exit 0
-adb shell am start -n io.github.raveitoutofficial.raveitout/android.app.NativeActivity
+adb shell am start -n io.github.raveitoutofficial.raveitout/.RaveItOutActivity
 adb logcat -c; adb logcat -s RaveItOut:V

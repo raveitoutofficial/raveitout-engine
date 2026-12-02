@@ -132,7 +132,7 @@ Finger *FindFinger(int32_t id, bool create) {
 // the same rectangles (RIO_Android_GetPanels).
 struct Rect { float x, y, w, h; };
 Rect PanelRect(int i, int w, int h) {
-    const float gap = h * 0.012f, lift = h * 0.04f;
+    const float gap = h * 0.012f, lift = h * 0.06f;   // lift: keep in step with RaveItOutActivity
     const float ph = h * 0.20f, pw = (w - gap * (kPanels + 1)) / kPanels;
     return Rect{gap + i * (pw + gap), h - lift - ph, pw, ph};
 }

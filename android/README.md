@@ -68,7 +68,7 @@ because the theme caches SCREEN_WIDTH etc. when it loads, before the video mode 
 **Videos (same day):** `android/build-ffmpeg.sh` (FFmpeg 5.1, `--enable-pic`, run once, ~3 min);
 the app links with `-Bsymbolic`. Movies come out RGBA (an Android-only entry in
 `MovieTexture_FFMpeg.h`): BGRA frames were converted pixel by pixel, 10-12 ms per 720p frame,
-now ~4 ms. **On-screen pads:** five plates + arrows (iPad look) along the bottom, lifted off the
+now ~4 ms. **On-screen pads:** five plates + arrows (iPad look) along the bottom, lifted 6% off the
 edge (Home gesture), lit while touched. Each finger is a contact circle (touch size, 2.2-9% of the short side, like the iPad's 10-40 pt): it presses every pad it overlaps, so a finger on the line presses both; a pad is released only when its last finger leaves. The shell owns the layout (`PanelRect` in main.cpp) and the
 renderer draws it from `RIO_Android_GetPanels`. They cover the bottom of the game for now.
 Open: pads placement (side strips / portrait), layouts like the iPad's, P2 / Back buttons.
@@ -141,3 +141,9 @@ latency + global offset tuning, then FFmpeg 5.1 built with the NDK (MediaCodec h
   check its license before borrowing anything.
 - PIUIO over USB-OTG is possible on Android (USB host API) — later, not now.
 - GPL libmad etc. are fine for personal sideloading.
+
+**Immersive mode (2026-12-02):** `RaveItOutActivity` (a few lines of Java around NativeActivity)
+hides the system bars with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`: a palm swipe up from the
+bottom edge only peeks the bars in, leaving needs a second swipe. It also excludes the pad row
+from the left/right Back-edge gestures. The bottom Home gesture itself can't be excluded on
+Android. Launch with `am start -n io.github.raveitoutofficial.raveitout/.RaveItOutActivity`.
