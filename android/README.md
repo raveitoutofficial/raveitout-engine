@@ -69,7 +69,7 @@ because the theme caches SCREEN_WIDTH etc. when it loads, before the video mode 
 the app links with `-Bsymbolic`. Movies come out RGBA (an Android-only entry in
 `MovieTexture_FFMpeg.h`): BGRA frames were converted pixel by pixel, 10-12 ms per 720p frame,
 now ~4 ms. **On-screen pads:** five plates + arrows (iPad look) along the bottom, lifted off the
-edge (Home gesture), lit while touched; the shell owns the layout (`PanelRect` in main.cpp) and the
+edge (Home gesture), lit while touched. Each finger is a contact circle (touch size, 2.2-9% of the short side, like the iPad's 10-40 pt): it presses every pad it overlaps, so a finger on the line presses both; a pad is released only when its last finger leaves. The shell owns the layout (`PanelRect` in main.cpp) and the
 renderer draws it from `RIO_Android_GetPanels`. They cover the bottom of the game for now.
 Open: pads placement (side strips / portrait), layouts like the iPad's, P2 / Back buttons.
 

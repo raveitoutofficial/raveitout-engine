@@ -112,15 +112,17 @@ void GameThread() {
 }
 
 // ---- touch ------------------------------------------------------------------
-// Each finger presses the panel it's on (bottom fifth of the screen) and
-// slides to the next one. A tap above the strip is a menu Center press.
-struct Finger { int32_t id = -1; int panel = -1; bool menu = false; };
+// Each finger is a circle the size of its contact (like the iPad): it presses
+// every panel the circle overlaps, so a finger on the line between two panels
+// presses both, like a foot on a real pad, and it slides from panel to panel.
+// A touch that starts on no panel is a menu Center press instead.
+struct Finger { int32_t id = -1; unsigned mask = 0; bool menu = false; };
 Finger g_Fingers[10];
 
 Finger *FindFinger(int32_t id, bool create) {
     for (auto &f : g_Fingers) if (f.id == id) return &f;
     if (!create) return nullptr;
-    for (auto &f : g_Fingers) if (f.id == -1) { f = Finger{id, -1, false}; return &f; }
+    for (auto &f : g_Fingers) if (f.id == -1) { f = Finger{id, 0, false}; return &f; }
     return nullptr;
 }
 
@@ -135,27 +137,45 @@ Rect PanelRect(int i, int w, int h) {
     return Rect{gap + i * (pw + gap), h - lift - ph, pw, ph};
 }
 
-int PanelAt(float x, float y, int w, int h) {
-    if (w <= 0 || h <= 0) return -1;
-    // Generous hit area: the whole band (gaps included) down to the bottom edge.
-    const Rect r0 = PanelRect(0, w, h);
-    if (y < r0.y) return -1;
-    return std::clamp(int(x / (float(w) / kPanels)), 0, kPanels - 1);
+// Every panel the contact circle overlaps (bit i = panel i).
+unsigned PanelsAt(float x, float y, float rad, int w, int h) {
+    if (w <= 0 || h <= 0) return 0;
+    unsigned mask = 0;
+    for (int i = 0; i < kPanels; ++i) {
+        const Rect r = PanelRect(i, w, h);
+        const float dx = x - std::clamp(x, r.x, r.x + r.w);
+        const float dy = y - std::clamp(y, r.y, r.y + r.h);
+        if (dx * dx + dy * dy <= rad * rad) mask |= 1u << i;
+    }
+    return mask;
 }
 
-std::atomic<int> g_PanelFingers[kPanels];   // fingers on each panel (drawing)
+// Contact radius from the touch size, kept between ~10 and ~40 pt like the iPad
+// (2.2-9% of the screen's short side), so even a fingertip spans the gaps.
+float ContactRadius(const AInputEvent *e, size_t p, int h) {
+    const float r = AMotionEvent_getTouchMajor(e, p) * 0.5f;
+    return std::clamp(r, h * 0.022f, h * 0.09f);
+}
 
-void SetFingerPanel(Finger &f, int panel, double t) {
-    if (panel == f.panel) return;
-    if (f.panel >= 0) --g_PanelFingers[f.panel];
-    if (panel >= 0) ++g_PanelFingers[panel];
-    if (f.panel >= 0) RIO_Android_PanelEvent(f.panel, 0, t);
-    if (panel >= 0) RIO_Android_PanelEvent(panel, 1, t);
-    f.panel = panel;
+std::atomic<int> g_PanelFingers[kPanels];   // fingers on each panel
+
+// A panel goes down when its first finger arrives and up when its last one
+// leaves, so two fingers on one panel don't release it early.
+void SetFingerPanels(Finger &f, unsigned mask, double t) {
+    const unsigned changed = mask ^ f.mask;
+    for (int i = 0; i < kPanels; ++i) {
+        if (!(changed & (1u << i))) continue;
+        if (mask & (1u << i)) {
+            if (g_PanelFingers[i]++ == 0) RIO_Android_PanelEvent(i, 1, t);
+        } else {
+            if (--g_PanelFingers[i] == 0) RIO_Android_PanelEvent(i, 0, t);
+        }
+    }
+    f.mask = mask;
 }
 
 void ReleaseFinger(Finger &f, double t) {
-    SetFingerPanel(f, -1, t);
+    SetFingerPanels(f, 0, t);
     if (f.menu) RIO_Android_MenuEvent(2, 0, t);
     f = Finger{};
 }
@@ -185,8 +205,9 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
     case AMOTION_EVENT_ACTION_POINTER_DOWN: {
         Finger *f = FindFinger(AMotionEvent_getPointerId(event, idx), true);
         if (!f) break;
-        const int panel = PanelAt(AMotionEvent_getX(event, idx), AMotionEvent_getY(event, idx), w, h);
-        if (panel >= 0) SetFingerPanel(*f, panel, t);
+        const unsigned mask = PanelsAt(AMotionEvent_getX(event, idx), AMotionEvent_getY(event, idx),
+                                       ContactRadius(event, idx, h), w, h);
+        if (mask) SetFingerPanels(*f, mask, t);
         else { f->menu = true; RIO_Android_MenuEvent(2, 1, t); }
         break;
     }
@@ -194,7 +215,8 @@ int32_t HandleInput(android_app *app, AInputEvent *event) {
         for (size_t p = 0; p < AMotionEvent_getPointerCount(event); ++p) {
             Finger *f = FindFinger(AMotionEvent_getPointerId(event, p), false);
             if (f && !f->menu)
-                SetFingerPanel(*f, PanelAt(AMotionEvent_getX(event, p), AMotionEvent_getY(event, p), w, h), t);
+                SetFingerPanels(*f, PanelsAt(AMotionEvent_getX(event, p), AMotionEvent_getY(event, p),
+                                             ContactRadius(event, p, h), w, h), t);
         }
         break;
     case AMOTION_EVENT_ACTION_UP:
