@@ -357,6 +357,7 @@ else() # Linux
   sm_add_compile_definition("${SM_EXE_NAME}" UNIX)
   if(SM_ANDROID)
     sm_add_compile_definition("${SM_EXE_NAME}" RIO_ANDROID)
+    sm_add_compile_definition("${SM_EXE_NAME}" SUPPORT_GLES3)
   endif()
   if("${CMAKE_SYSTEM}" MATCHES "Linux")
     sm_add_compile_definition("${SM_EXE_NAME}" LINUX)

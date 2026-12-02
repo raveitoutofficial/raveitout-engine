@@ -58,7 +58,17 @@ CONFIG_CHANGED/WINDOW_RESIZED). Fixed by re-reading the EGL surface size every f
 **LowLevelWindow_Android must do the same.**
 
 ### Step 2 — the engine on the phone, goal = RIO title screen
-**Status 2026-12-02: the engine RUNS on the Pixel (Null renderer, black screen).** Theme, 10 songs
+**Status 2026-12-02 (later): PICTURE.** `RageDisplay_GLES3` (port of RageDisplay_Metal's shaders
+to GLSL ES 3.00) draws the title screen and game-mode select correctly at a steady 120 FPS
+(screenshots: `~/Developer/RaveItOut/reports/android/`). App is locked to landscape for now; the
+game draws an exact 16:9 area (1920x1080) centred in the 2404x1080 window
+(`LowLevelWindow_Android::GameRect`), side strips free for touch pads - same idea as the iPad.
+The aspect is set right after PrefsManager loads (`ApplyAndroidScreenShape` in StepMania.cpp)
+because the theme caches SCREEN_WIDTH etc. when it loads, before the video mode exists.
+Open: videos (FFmpeg for the NDK), frame work ~10 ms (near the 8.3 ms budget; suspect one
+glBufferData per draw - batch/ring-buffer it), on-screen pads, portrait layout.
+
+Earlier the same day: the engine ran on the Null renderer (black screen). Theme, 10 songs
 (0.24 s), noteskins and courses load; AAudio opens exclusive/low-latency at 48 kHz with a
 192-frame buffer (~4 ms); ScreenOpening plays its music. Remaining: `RageDisplay_GLES3`.
 - Build: `android/build-engine.sh` (engine → `Build/android`, static libs), then gradle links

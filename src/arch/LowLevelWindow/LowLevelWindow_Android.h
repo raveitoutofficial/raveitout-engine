@@ -30,6 +30,10 @@ public:
 	// The renderer checks this each frame and resizes its viewport/projection.
 	bool GetSurfaceSize( int &w, int &h ) const { w = m_iWidth; h = m_iHeight; return w > 0 && h > 0; }
 
+	// The game's picture inside a w x h window: the largest 16:9 rectangle
+	// (narrower shapes are used as they are), centred. GL coordinates (y up).
+	static void GameRect( int w, int h, int &x, int &y, int &gw, int &gh );
+
 private:
 	bool MakeSurface();
 	void DestroySurface();

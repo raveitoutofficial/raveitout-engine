@@ -70,6 +70,16 @@ void LowLevelWindow_Android::DestroySurface()
 	m_Surface = EGL_NO_SURFACE;
 }
 
+void LowLevelWindow_Android::GameRect( int w, int h, int &x, int &y, int &gw, int &gh )
+{
+	const float kMaxAspect = 16.0f / 9.0f;
+	gw = w; gh = h;
+	if( h > 0 && float(w) / h > kMaxAspect )
+		gw = int( h * kMaxAspect + 0.5f );
+	x = (w - gw) / 2;
+	y = (h - gh) / 2;
+}
+
 RString LowLevelWindow_Android::TryVideoMode( const VideoModeParams &p, bool &bNewDeviceOut )
 {
 	bNewDeviceOut = false;
@@ -97,15 +107,17 @@ RString LowLevelWindow_Android::TryVideoMode( const VideoModeParams &p, bool &bN
 
 	// Whatever resolution the preferences ask for, render at the window's
 	// size, full screen.
+	int gx, gy, gw, gh;
+	GameRect( m_iWidth, m_iHeight, gx, gy, gw, gh );
 	VideoModeParams params( p );
 	params.windowed = false;
-	params.width = m_iWidth;
-	params.height = m_iHeight;
+	params.width = gw;
+	params.height = gh;
 	params.rate = RIO_Android_GetRefreshRate();
 	params.vsync = true;
-	params.fDisplayAspectRatio = float(m_iWidth) / float(m_iHeight);
+	params.fDisplayAspectRatio = float(gw) / float(gh);
 	m_CurrentParams = ActualVideoModeParams( params );
-	LOG->Info( "Android video mode: %dx%d, %d Hz; GL %s on %s", m_iWidth, m_iHeight, params.rate,
+	LOG->Info( "Android video mode: %dx%d in a %dx%d window, %d Hz; GL %s on %s", gw, gh, m_iWidth, m_iHeight, params.rate,
 		(const char *) glGetString(GL_VERSION), (const char *) glGetString(GL_RENDERER) );
 	return RString();
 }

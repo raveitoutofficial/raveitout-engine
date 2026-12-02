@@ -41,6 +41,7 @@
 #endif
 #if defined(RIO_ANDROID)
 #include "archutils/Unix/AndroidBridge.h"
+#include "arch/LowLevelWindow/LowLevelWindow_Android.h"
 #endif
 
 // StepMania global classes
@@ -744,24 +745,8 @@ bool CheckVideoDefaultSettings()
 	}
 #endif
 #if defined(RIO_ANDROID)
-	// Android: OpenGL ES 3 once RageDisplay_GLES3 exists; Null until then.
-#if defined(SUPPORT_GLES3)
+	// Android: OpenGL ES 3 (screen shape is set in ApplyAndroidScreenShape).
 	PREFSMAN->m_sVideoRenderers.Set( "gles3" );
-#else
-	PREFSMAN->m_sVideoRenderers.Set( "null" );
-#endif
-	// The game fills the window, so the theme's screen shape follows it.
-	{
-		int w = 0, h = 0;
-		RIO_Android_GetWindowSize( &w, &h );
-		if( w > 0 && h > 0 )
-		{
-			PREFSMAN->m_fDisplayAspectRatio.Set( float(w) / float(h) );
-			PREFSMAN->m_iDisplayWidth.Set( w );
-			PREFSMAN->m_iDisplayHeight.Set( h );
-			LOG->Info( "Android window %dx%d, aspect %.4f", w, h, float(w) / float(h) );
-		}
-	}
 #endif
 	LOG->Info( "Video renderers: '%s'", PREFSMAN->m_sVideoRenderers.Get().c_str() );
 	return bSetDefaultVideoParams;
@@ -1054,6 +1039,24 @@ static void ApplyLogPreferences()
 
 static LocalizedString COULDNT_OPEN_LOADING_WINDOW( "LoadingWindow", "Couldn't open any loading windows." );
 
+#if defined(RIO_ANDROID)
+/* The game fills the window's 16:9 area (LowLevelWindow_Android::GameRect).
+ * Set this right after the preferences load: the theme captures SCREEN_WIDTH
+ * and friends when it loads, which is before the video mode is set. */
+static void ApplyAndroidScreenShape()
+{
+	int ww = 0, wh = 0, x, y, w = 0, h = 0;
+	RIO_Android_GetWindowSize( &ww, &wh );
+	LowLevelWindow_Android::GameRect( ww, wh, x, y, w, h );
+	if( w <= 0 || h <= 0 )
+		return;
+	PREFSMAN->m_fDisplayAspectRatio.Set( float(w) / float(h) );
+	PREFSMAN->m_iDisplayWidth.Set( w );
+	PREFSMAN->m_iDisplayHeight.Set( h );
+	LOG->Info( "Android: game area %dx%d in a %dx%d window, aspect %.4f", w, h, ww, wh, float(w) / float(h) );
+}
+#endif
+
 int sm_main(int argc, char* argv[])
 {
 	RageThreadRegister thread( "Main thread" );
@@ -1087,6 +1090,9 @@ int sm_main(int argc, char* argv[])
 
 	// load preferences and mount any alternative trees.
 	PREFSMAN	= new PrefsManager;
+#if defined(RIO_ANDROID)
+	ApplyAndroidScreenShape();
+#endif
 
 	/* Allow HOOKS to check for multiple instances.  We need to do this after PREFS is initialized,
 	 * so ArchHooks can use a preference to turn this off.  We want to do this before ApplyLogPreferences,
