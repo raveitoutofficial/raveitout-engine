@@ -239,6 +239,13 @@ void StepMania::ApplyGraphicOptions()
 {
 	bool bNeedReload = false;
 
+#if defined(RIO_ANDROID)
+	// The Graphics Options screen offers the phone's whole screen (e.g. 1080x2404,
+	// a tall 0.45 aspect) and the usual 4:3/16:10 choices; none of them fit the
+	// 16:9 game area, so always put the shape back.
+	ApplyAndroidScreenShape();
+#endif
+
 	VideoModeParams params;
 	GetPreferredVideoModeParams( params );
 	RString sError = DISPLAY->SetVideoMode( params, bNeedReload );
@@ -1043,7 +1050,7 @@ static LocalizedString COULDNT_OPEN_LOADING_WINDOW( "LoadingWindow", "Couldn't o
 /* The game fills the window's 16:9 area (LowLevelWindow_Android::GameRect).
  * Set this right after the preferences load: the theme captures SCREEN_WIDTH
  * and friends when it loads, which is before the video mode is set. */
-static void ApplyAndroidScreenShape()
+void StepMania::ApplyAndroidScreenShape()
 {
 	int ww = 0, wh = 0, x, y, w = 0, h = 0;
 	RIO_Android_GetWindowSize( &ww, &wh );
@@ -1091,7 +1098,7 @@ int sm_main(int argc, char* argv[])
 	// load preferences and mount any alternative trees.
 	PREFSMAN	= new PrefsManager;
 #if defined(RIO_ANDROID)
-	ApplyAndroidScreenShape();
+	StepMania::ApplyAndroidScreenShape();
 #endif
 
 	/* Allow HOOKS to check for multiple instances.  We need to do this after PREFS is initialized,
@@ -1137,6 +1144,10 @@ int sm_main(int argc, char* argv[])
 	/* One of the above filesystems might contain files that affect preferences
 	 * (e.g. Data/Static.ini). Re-read preferences. */
 	PREFSMAN->ReadPrefsFromDisk();
+#if defined(RIO_ANDROID)
+	// The re-read brings back whatever shape Preferences.ini has saved.
+	StepMania::ApplyAndroidScreenShape();
+#endif
 	ApplyLogPreferences();
 
 	// This needs PREFSMAN.

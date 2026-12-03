@@ -11,6 +11,11 @@ int sm_main( int argc, char* argv[] );
 namespace StepMania
 {
 	void ApplyGraphicOptions();
+#if defined(RIO_ANDROID)
+	// Keep the game's screen shape at the phone's 16:9 game area, whatever
+	// the resolution / aspect ratio options were set to.
+	void ApplyAndroidScreenShape();
+#endif
 	void ResetPreferences();
 	void ResetGame();
 	RString GetInitialScreen();

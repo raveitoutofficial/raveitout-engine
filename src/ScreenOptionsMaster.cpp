@@ -110,6 +110,12 @@ void ScreenOptionsMaster::HandleScreenMessage( const ScreenMessage SM )
 		for( unsigned r=0; r<m_pRows.size(); r++ ) // foreach row
 			ExportOptions( r, vpns );
 
+#if defined(RIO_ANDROID)
+		// Undo any resolution / aspect change before SCREEN_* is recomputed.
+		if( m_iChangeMask & (OPT_APPLY_ASPECT_RATIO | OPT_APPLY_GRAPHICS) )
+			StepMania::ApplyAndroidScreenShape();
+#endif
+
 		if( m_iChangeMask & OPT_APPLY_ASPECT_RATIO )
 		{
 			THEME->UpdateLuaGlobals();		// This needs to be done before resetting the projection matrix below

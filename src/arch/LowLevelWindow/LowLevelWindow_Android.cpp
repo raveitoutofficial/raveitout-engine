@@ -142,7 +142,11 @@ RString LowLevelWindow_Android::TryVideoMode( const VideoModeParams &p, bool &bN
 
 void LowLevelWindow_Android::GetDisplaySpecs( DisplaySpecs &out ) const
 {
-	DisplayMode mode = { (unsigned) m_iWidth, (unsigned) m_iHeight, (double) RIO_Android_GetRefreshRate() };
+	// Report the 16:9 game area, not the whole (tall) screen, so the Graphics
+	// Options resolution and aspect rows only offer the shape the game uses.
+	int x, y, w = m_iWidth, h = m_iHeight;
+	GameRect( m_iWidth, m_iHeight, x, y, w, h );
+	DisplayMode mode = { (unsigned) w, (unsigned) h, (double) RIO_Android_GetRefreshRate() };
 	out.insert( DisplaySpec( "Android", "Built-in Display", mode ) );
 }
 
