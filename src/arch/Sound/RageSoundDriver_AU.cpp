@@ -41,8 +41,21 @@ static inline RString FourCCToString( uint32_t num )
 }
 
 RageSoundDriver_AU::RageSoundDriver_AU() : m_OutputUnit(nullptr), m_iSampleRate(0), m_bDone(false), m_bStarted(false),
-	m_pIOThread(nullptr), m_pNotificationThread(nullptr), m_Semaphore("Sound")
+	m_pIOThread(nullptr), m_pNotificationThread(nullptr), m_Semaphore("Sound"),
+	m_fCachedLatency(0.0f), m_bLatencyDirty(true), m_bListening(false)
 {
+}
+
+static const AudioObjectPropertyAddress kDefaultOutputAddr = {
+	kAudioHardwarePropertyDefaultOutputDevice,
+	kAudioObjectPropertyScopeGlobal,
+	kAudioObjectPropertyElementMain
+};
+
+OSStatus RageSoundDriver_AU::OutputDeviceChanged( AudioObjectID, UInt32, const AudioObjectPropertyAddress *, void *inRefCon )
+{
+	static_cast<RageSoundDriver_AU *>( inRefCon )->m_bLatencyDirty = true;
+	return noErr;
 }
 
 static void SetSampleRate( AudioUnit au, Float64 desiredRate )
@@ -202,6 +215,9 @@ RString RageSoundDriver_AU::Init()
 	if( (error = AudioOutputUnitStart(m_OutputUnit)) )
 		return ERROR( "Could not start the AudioUnit", error );
 	m_bStarted = true;
+
+	if( AudioObjectAddPropertyListener(kAudioObjectSystemObject, &kDefaultOutputAddr, OutputDeviceChanged, this) == noErr )
+		m_bListening = true;
 	return RString();
 }
 
@@ -209,6 +225,8 @@ RageSoundDriver_AU::~RageSoundDriver_AU()
 {
 	if( !m_OutputUnit )
 		return;
+	if( m_bListening )
+		AudioObjectRemovePropertyListener( kAudioObjectSystemObject, &kDefaultOutputAddr, OutputDeviceChanged, this );
 	if( m_bStarted )
 	{
 		m_bDone = true;
@@ -235,6 +253,13 @@ void RageSoundDriver_AU::SetupDecodingThread()
 }
 
 float RageSoundDriver_AU::GetPlayLatency() const
+{
+	if( m_bLatencyDirty.exchange(false) )
+		m_fCachedLatency = ComputePlayLatency();
+	return m_fCachedLatency;
+}
+
+float RageSoundDriver_AU::ComputePlayLatency() const
 {
 	OSStatus error;
 	UInt32 bufferSize;

@@ -4,9 +4,11 @@
 #include "RageSoundDriver.h"
 #include "RageThreads.h"
 
+#include <atomic>
 #include <cstdint>
 
 #include <AudioUnit/AudioUnit.h>
+#include <CoreAudio/CoreAudio.h>
 
 class RageSoundDriver_AU: public RageSoundDriver
 {
@@ -29,6 +31,8 @@ private:
 				UInt32 inNumberFrames,
 				AudioBufferList *ioData );
 	static void NameHALThread( CFRunLoopObserverRef, CFRunLoopActivity activity, void *inRefCon );
+	static OSStatus OutputDeviceChanged( AudioObjectID, UInt32, const AudioObjectPropertyAddress *, void *inRefCon );
+	float ComputePlayLatency() const;
 
 	double m_TimeScale;
 	AudioUnit m_OutputUnit;
@@ -38,6 +42,14 @@ private:
 	RageThreadRegister *m_pIOThread;
 	RageThreadRegister *m_pNotificationThread;
 	RageSemaphore m_Semaphore;
+	/* Asking Core Audio for the latency takes several calls to the audio
+	 * server, and the game asks every frame. While the server is busy (for
+	 * example while the system volume changes) those calls block and the
+	 * game stutters, so the value is cached and only refreshed when the
+	 * output device changes. */
+	mutable float m_fCachedLatency;
+	mutable std::atomic<bool> m_bLatencyDirty;
+	bool m_bListening;
 };
 
 #endif
