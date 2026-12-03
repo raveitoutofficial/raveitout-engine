@@ -142,7 +142,15 @@ void WheelBase::SetPositions()
 			pDisplay->SetVisible( true );
 
 		SetItemPosition(*pDisplay, i, fOffsetFromSelection);
+
+		/* Draw outside->inside: the item nearest the centre on top. The
+		 * items are shifted round m_WheelBaseItems as the wheel scrolls, so
+		 * the order they were added in at load goes stale; set it from the
+		 * slot each item is in now. Negative, so the highlight and scroll
+		 * bar stay on top. */
+		pDisplay->SetDrawOrder( -1 - abs(i - NUM_WHEEL_ITEMS/2) );
 	}
+	SortByDrawOrder();
 }
 
 void WheelBase::Update( float fDeltaTime )
