@@ -6,10 +6,15 @@
 #include "ScreenManager.h"
 #include "Screen.h"
 #include "RageTimer.h"
+#include "Preference.h"
 #include <atomic>
 #include <cstdlib>
 
 static std::atomic<int> g_iWheelSwipeSteps( 0 );
+
+/* Operator menu > macOS Options > Touchpad Song Swipe. Only the Mac build has
+ * this preference; the theme shows the page only when it exists. */
+static Preference<bool> g_bTouchpadWheelSwipe( "TouchpadWheelSwipe", true );
 
 void MacOSX_AddWheelSwipeSteps( int iSteps )
 {
@@ -23,7 +28,7 @@ void MacOSX_AddWheelSwipeSteps( int iSteps )
 void MacOSX_ApplyWheelSwipes()
 {
 	const int iSteps = g_iWheelSwipeSteps.exchange( 0 );
-	if( iSteps == 0 || SCREENMAN == NULL || INPUTMAPPER == NULL || INPUTFILTER == NULL )
+	if( iSteps == 0 || !g_bTouchpadWheelSwipe.Get() || SCREENMAN == NULL || INPUTMAPPER == NULL || INPUTFILTER == NULL )
 		return;
 	Screen *pTop = SCREENMAN->GetTopScreen();
 	if( pTop == NULL || pTop->GetName().find("SelectMusic") == RString::npos )
