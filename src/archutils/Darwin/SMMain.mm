@@ -11,6 +11,7 @@
 #include "PrefsManager.h"
 #include "InputFilter.h"
 #include "RageTimer.h"
+#include "archutils/Darwin/WheelSwipe.h"
 
 @interface NSApplication (PrivateShutUpWarning)
 - (void) setAppleMenu:(NSMenu *)menu;
@@ -91,12 +92,54 @@
 static const CGFloat kTouchStep = 30;
 static CGFloat g_fScrollAccum = 0;
 
+/* Touchpad / Magic Mouse sideways swipes move the song wheel (song select
+ * only; see InputHandler_MacOSX_HID::Update): one song per kSwipeStep points,
+ * and the jackets follow the fingers like the iPad (fingers right = previous
+ * song). Unlike the editor scroll, macOS's momentum coasting counts, so a
+ * flick glides through several songs. Each gesture locks to the direction it
+ * starts in, so a sideways swipe never also scrolls up/down. */
+static const CGFloat kSwipeStep = 45;
+static const CGFloat kAxisDecide = 4;
+static CGFloat g_fSwipeAccum = 0;
+static int g_iScrollAxis = 0;	// 0 = undecided, 1 = sideways, 2 = up/down
+static CGFloat g_fAxisX = 0, g_fAxisY = 0;
+
 - (void)scrollWheelToInput:(NSEvent *)event
 {
-	if( INPUTFILTER == NULL || [event momentumPhase] != NSEventPhaseNone )
+	if( INPUTFILTER == NULL )
 		return;
+	const bool bMomentum = [event momentumPhase] != NSEventPhaseNone;
 	if( [event phase] == NSEventPhaseBegan || [event phase] == NSEventPhaseMayBegin )
+	{
 		g_fScrollAccum = 0;
+		g_fSwipeAccum = 0;
+		g_iScrollAxis = 0;
+		g_fAxisX = g_fAxisY = 0;
+	}
+
+	if( [event hasPreciseScrollingDeltas] )
+	{
+		if( g_iScrollAxis == 0 && !bMomentum )
+		{
+			g_fAxisX += [event scrollingDeltaX];
+			g_fAxisY += [event scrollingDeltaY];
+			if( hypot(g_fAxisX, g_fAxisY) >= kAxisDecide )
+				g_iScrollAxis = fabs(g_fAxisX) > fabs(g_fAxisY) ? 1 : 2;
+		}
+		if( g_iScrollAxis == 1 )
+		{
+			g_fSwipeAccum += [event scrollingDeltaX];
+			const int iSongs = (int) (g_fSwipeAccum / kSwipeStep);
+			g_fSwipeAccum -= iSongs * kSwipeStep;
+			if( iSongs != 0 )
+				MacOSX_AddWheelSwipeSteps( -iSongs );
+			return;
+		}
+		if( g_iScrollAxis != 2 || bMomentum )
+			return;
+	}
+	else if( bMomentum )
+		return;
 
 	int iSteps = 0;
 	if( [event hasPreciseScrollingDeltas] )
