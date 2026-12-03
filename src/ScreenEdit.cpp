@@ -266,12 +266,18 @@ void ScreenEdit::InitEditMappings()
 		m_EditMappingsMenuButton.button[EDIT_BUTTON_SCROLL_PREV_MEASURE][0] = GAME_BUTTON_UP;
 		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_NEXT_MEASURE][0] = DeviceInput(DEVICE_KEYBOARD, KEY_DOWN);
 		m_EditMappingsMenuButton.button[EDIT_BUTTON_SCROLL_NEXT_MEASURE][0] = GAME_BUTTON_DOWN;
+		// Scroll wheel / touchpad (on macOS from Cocoa scroll events).
+		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_PREV_MEASURE][1] = DeviceInput(DEVICE_MOUSE, MOUSE_WHEELUP);
+		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_NEXT_MEASURE][1] = DeviceInput(DEVICE_MOUSE, MOUSE_WHEELDOWN);
 		break;
 	default:
 		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_UP_LINE][0] = DeviceInput(DEVICE_KEYBOARD, KEY_UP);
 		m_EditMappingsMenuButton.button[EDIT_BUTTON_SCROLL_UP_LINE][0] = GAME_BUTTON_UP;
 		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_DOWN_LINE][0] = DeviceInput(DEVICE_KEYBOARD, KEY_DOWN);
 		m_EditMappingsMenuButton.button[EDIT_BUTTON_SCROLL_DOWN_LINE][0] = GAME_BUTTON_DOWN;
+		// Scroll wheel / touchpad: one line (current snap) per notch or swipe step.
+		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_UP_LINE][1] = DeviceInput(DEVICE_MOUSE, MOUSE_WHEELUP);
+		m_EditMappingsDeviceInput.button[EDIT_BUTTON_SCROLL_DOWN_LINE][1] = DeviceInput(DEVICE_MOUSE, MOUSE_WHEELDOWN);
 		break;
 	}
 

@@ -9,6 +9,8 @@
 #include "arch/ArchHooks/ArchHooks.h"
 #include "StepMania.h"
 #include "PrefsManager.h"
+#include "InputFilter.h"
+#include "RageTimer.h"
 
 @interface NSApplication (PrivateShutUpWarning)
 - (void) setAppleMenu:(NSMenu *)menu;
@@ -20,6 +22,7 @@
  * keyboard directly. */
 @interface SMApplication : NSApplication
 - (void) fullscreen:(id)sender;
+- (void) scrollWheelToInput:(NSEvent *)event;
 @end
 
 @implementation SMApplication
@@ -66,8 +69,54 @@
 			return;
 		[[self mainMenu] performKeyEquivalent:event];
 	}
+	else if( [event type] == NSEventTypeScrollWheel )
+	{
+		[self scrollWheelToInput:event];
+		[super sendEvent:event];
+	}
 	else
 		[super sendEvent:event];
+}
+
+/* Scroll wheel, touchpad and Magic Mouse scrolling -> MOUSE_WHEELUP/DOWN
+ * presses (the step editor scrolls one line per press, like the arrow keys).
+ * macOS makes two-finger touchpad scrolling itself, so the HID mouse reader
+ * never sees it; Cocoa's scroll events cover every kind of device. Deltas
+ * already follow the user's "natural scrolling" setting: positive = up
+ * (earlier in the chart).
+ * - A notched mouse wheel: one press per notch.
+ * - Touchpad / Magic Mouse (precise deltas): one press per kTouchStep points
+ *   of finger travel. The coasting after the fingers lift (momentum) is
+ *   ignored, so the chart stops where you stop. */
+static const CGFloat kTouchStep = 30;
+static CGFloat g_fScrollAccum = 0;
+
+- (void)scrollWheelToInput:(NSEvent *)event
+{
+	if( INPUTFILTER == NULL || [event momentumPhase] != NSEventPhaseNone )
+		return;
+	if( [event phase] == NSEventPhaseBegan || [event phase] == NSEventPhaseMayBegin )
+		g_fScrollAccum = 0;
+
+	int iSteps = 0;
+	if( [event hasPreciseScrollingDeltas] )
+	{
+		g_fScrollAccum += [event scrollingDeltaY];
+		iSteps = (int) (g_fScrollAccum / kTouchStep);
+		g_fScrollAccum -= iSteps * kTouchStep;
+	}
+	else if( [event scrollingDeltaY] != 0 )
+	{
+		iSteps = [event scrollingDeltaY] > 0 ? 1 : -1;
+	}
+
+	const DeviceButton db = iSteps > 0 ? MOUSE_WHEELUP : MOUSE_WHEELDOWN;
+	const RageTimer now;
+	for( int i = 0; i < abs(iSteps); ++i )
+	{
+		INPUTFILTER->ButtonPressed( DeviceInput(DEVICE_MOUSE, db, 1, now) );
+		INPUTFILTER->ButtonPressed( DeviceInput(DEVICE_MOUSE, db, 0, now) );
+	}
 }
 @end
 
