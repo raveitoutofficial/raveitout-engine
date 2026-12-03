@@ -321,6 +321,12 @@ void RageSoundDriver::StartMixing( RageSoundBase *pSound )
 	if( i == ARRAYLEN(m_Sounds) )
 	{
 		m_SoundListMutex.Unlock();
+		/* Every channel is busy. Tell the sound it isn't playing; otherwise it
+		 * stays "playing" forever without being mixed: silent, its position
+		 * running on the clock, and StopMixing can't find it to stop it (the
+		 * step editor's chart then drifts with no audio). */
+		LOG->Warn( "No free sound channel; not playing \"%s\"", pSound->GetLoadedFilePath().c_str() );
+		pSound->SoundIsFinishedPlaying();
 		return;
 	}
 
