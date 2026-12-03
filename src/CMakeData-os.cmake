@@ -6,6 +6,7 @@ if(APPLE)
     "archutils/Darwin/JoystickDevice.cpp"
     "archutils/Darwin/KeyboardDevice.cpp"
     "archutils/Darwin/MouseDevice.cpp"
+    "archutils/Darwin/WheelSwipe.cpp"
     "archutils/Darwin/PumpDevice.cpp"
     "archutils/Darwin/SMMain.mm"
     "archutils/Darwin/SpecialDirs.cpp"
@@ -19,6 +20,7 @@ if(APPLE)
     "archutils/Darwin/JoystickDevice.h"
     "archutils/Darwin/KeyboardDevice.h"
     "archutils/Darwin/MouseDevice.h"
+    "archutils/Darwin/WheelSwipe.h"
     "archutils/Darwin/PumpDevice.h"
     "archutils/Darwin/SpecialDirs.h"
     "archutils/Darwin/StepMania.pch" # precompiled header.

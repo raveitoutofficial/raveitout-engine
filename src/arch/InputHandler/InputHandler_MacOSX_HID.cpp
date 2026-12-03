@@ -9,6 +9,7 @@
 #include "archutils/Darwin/MouseDevice.h"
 #include "archutils/Darwin/JoystickDevice.h"
 #include "archutils/Darwin/PumpDevice.h"
+#include "archutils/Darwin/WheelSwipe.h"
 
 #include <IOKit/IOMessage.h>
 #include <Carbon/Carbon.h>
@@ -459,6 +460,13 @@ wchar_t InputHandler_MacOSX_HID::DeviceButtonToChar( DeviceButton button, bool b
 	}
 
 	return InputHandler::DeviceButtonToChar( button, bUseCurrentKeyModifiers );
+}
+
+
+// Touchpad swipes on the song wheel (archutils/Darwin/WheelSwipe.cpp).
+void InputHandler_MacOSX_HID::Update()
+{
+	MacOSX_ApplyWheelSwipes();
 }
 
 /*
