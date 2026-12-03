@@ -40,10 +40,14 @@ static bool FindMenuButton( int iDir, DeviceInput &diOut )
 		GAMESTATE->m_bSideIsJoined[PLAYER_2]) ? PLAYER_2 : PLAYER_1;
 	vector<GameInput> vGI;
 	INPUTMAPPER->MenuToGame( iDir > 0 ? GAME_BUTTON_RIGHT : GAME_BUTTON_LEFT, pn, vGI );
-	for( size_t i = 0; i < vGI.size(); ++i )
-		for( int slot = 0; slot < NUM_GAME_TO_DEVICE_SLOTS; ++slot )
-			if( INPUTMAPPER->GameToDevice( vGI[i], slot, diOut ) )
-				return true;
+	// Prefer the keyboard key, so it works with no pad plugged in; else any
+	// mapped button (a pad's mapping works too, connected or not).
+	for( int pass = 0; pass < 2; ++pass )
+		for( size_t i = 0; i < vGI.size(); ++i )
+			for( int slot = 0; slot < NUM_GAME_TO_DEVICE_SLOTS; ++slot )
+				if( INPUTMAPPER->GameToDevice( vGI[i], slot, diOut ) &&
+					( pass == 1 || diOut.device == DEVICE_KEYBOARD ) )
+					return true;
 	return false;
 }
 
