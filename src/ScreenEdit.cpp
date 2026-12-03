@@ -3626,6 +3626,11 @@ void ScreenEdit::ScrollTo( float fDestinationBeat )
 		}
 	}
 
+	/* Restart the tick instead of stacking copies: fast scrolling (touchpad,
+	 * key repeat) otherwise fills every mixer channel with ticks, and then the
+	 * song can't start when you press play. */
+	if( m_soundChangeLine.IsPlaying() )
+		m_soundChangeLine.StopPlaying();
 	m_soundChangeLine.Play(true);
 }
 
@@ -4576,6 +4581,8 @@ void ScreenEdit::PerformSave(bool autosave)
 
 void ScreenEdit::OnSnapModeChange()
 {
+	if( m_soundChangeSnap.IsPlaying() )
+		m_soundChangeSnap.StopPlaying();
 	m_soundChangeSnap.Play(true);
 
 	NoteType nt = m_SnapDisplay.GetNoteType();
