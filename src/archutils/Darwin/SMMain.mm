@@ -140,6 +140,12 @@ static CGFloat g_fAxisX = 0, g_fAxisY = 0;
 	}
 	else if( bMomentum )
 		return;
+	else if( [event scrollingDeltaX] != 0 && [event scrollingDeltaY] == 0 )
+	{
+		// A mouse's tilt wheel (or shift + wheel): one song per notch.
+		MacOSX_AddWheelSwipeSteps( [event scrollingDeltaX] > 0 ? -1 : +1 );
+		return;
+	}
 
 	int iSteps = 0;
 	if( [event hasPreciseScrollingDeltas] )

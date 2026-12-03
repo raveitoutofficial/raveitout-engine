@@ -24,32 +24,58 @@ void MacOSX_AddWheelSwipeSteps( int iSteps )
 /* Press the joined player's Left/Right menu button (DownLeft/DownRight in
  * pump) once per song, through the player's own mapping, so a swipe is exactly
  * like stepping on the pad. Only on the song select: anywhere else (gameplay,
- * the editor, other menus) a swipe does nothing. */
-void MacOSX_ApplyWheelSwipes()
+ * the editor, other menus) a swipe does nothing.
+ *
+ * Each press is held for one frame and released on the next: the song select
+ * only moves while it sees the button down (INPUTMAPPER->IsBeingPressed), so a
+ * press and release in the same frame did nothing. A long swipe queues its
+ * songs and plays them out one press every other frame. */
+static int g_iPendingSongs = 0;
+static bool g_bHeld = false;
+static DeviceInput g_diHeld;
+
+static bool FindMenuButton( int iDir, DeviceInput &diOut )
 {
-	const int iSteps = g_iWheelSwipeSteps.exchange( 0 );
-	if( iSteps == 0 || !g_bTouchpadWheelSwipe.Get() || SCREENMAN == NULL || INPUTMAPPER == NULL || INPUTFILTER == NULL )
-		return;
-	Screen *pTop = SCREENMAN->GetTopScreen();
-	if( pTop == NULL || pTop->GetName().find("SelectMusic") == RString::npos )
-		return;
 	const PlayerNumber pn = (GAMESTATE != NULL && !GAMESTATE->m_bSideIsJoined[PLAYER_1] &&
 		GAMESTATE->m_bSideIsJoined[PLAYER_2]) ? PLAYER_2 : PLAYER_1;
 	vector<GameInput> vGI;
-	INPUTMAPPER->MenuToGame( iSteps > 0 ? GAME_BUTTON_RIGHT : GAME_BUTTON_LEFT, pn, vGI );
-	DeviceInput di;
-	bool bFound = false;
-	for( size_t i = 0; i < vGI.size() && !bFound; ++i )
-		for( int slot = 0; slot < NUM_GAME_TO_DEVICE_SLOTS && !bFound; ++slot )
-			bFound = INPUTMAPPER->GameToDevice( vGI[i], slot, di );
-	if( !bFound )
+	INPUTMAPPER->MenuToGame( iDir > 0 ? GAME_BUTTON_RIGHT : GAME_BUTTON_LEFT, pn, vGI );
+	for( size_t i = 0; i < vGI.size(); ++i )
+		for( int slot = 0; slot < NUM_GAME_TO_DEVICE_SLOTS; ++slot )
+			if( INPUTMAPPER->GameToDevice( vGI[i], slot, diOut ) )
+				return true;
+	return false;
+}
+
+void MacOSX_ApplyWheelSwipes()
+{
+	g_iPendingSongs += g_iWheelSwipeSteps.exchange( 0 );
+	if( SCREENMAN == NULL || INPUTMAPPER == NULL || INPUTFILTER == NULL )
 		return;
 	const RageTimer now;
-	for( int i = 0; i < abs(iSteps); ++i )
+	if( g_bHeld )
 	{
-		INPUTFILTER->ButtonPressed( DeviceInput(di.device, di.button, 1, now) );
-		INPUTFILTER->ButtonPressed( DeviceInput(di.device, di.button, 0, now) );
+		INPUTFILTER->ButtonPressed( DeviceInput(g_diHeld.device, g_diHeld.button, 0, now) );
+		g_bHeld = false;
+		return;
 	}
+	if( g_iPendingSongs == 0 )
+		return;
+	Screen *pTop = SCREENMAN->GetTopScreen();
+	if( !g_bTouchpadWheelSwipe.Get() || pTop == NULL || pTop->GetName().find("SelectMusic") == RString::npos )
+	{
+		g_iPendingSongs = 0;
+		return;
+	}
+	const int iDir = g_iPendingSongs > 0 ? +1 : -1;
+	if( !FindMenuButton(iDir, g_diHeld) )
+	{
+		g_iPendingSongs = 0;
+		return;
+	}
+	g_iPendingSongs -= iDir;
+	INPUTFILTER->ButtonPressed( DeviceInput(g_diHeld.device, g_diHeld.button, 1, now) );
+	g_bHeld = true;
 }
 
 /*
