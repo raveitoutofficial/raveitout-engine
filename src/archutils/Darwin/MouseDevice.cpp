@@ -118,9 +118,10 @@ void MouseDevice::GetButtonPresses( vector<DeviceInput>& vPresses, IOHIDElementC
 	}
 	else if( m.z_axis == cookie )
 	{
-		float level = SCALE( value, m.z_min, m.z_max, -1.0f, 1.0f );
-		INPUTFILTER->ButtonPressed( DeviceInput(DEVICE_MOUSE, MOUSE_WHEELUP, max(-level,0), now) );
-		INPUTFILTER->ButtonPressed( DeviceInput(DEVICE_MOUSE, MOUSE_WHEELDOWN, max(+level,0), now) );
+		/* The scroll wheel comes from Cocoa's scroll events instead
+		 * (-[SMApplication sendEvent:] in SMMain.mm), which also covers
+		 * touchpads and the Magic Mouse; reading it here as well would scroll
+		 * twice per notch. */
 	}
 	else
 	{
