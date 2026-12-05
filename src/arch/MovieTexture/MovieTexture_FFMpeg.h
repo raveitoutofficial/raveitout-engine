@@ -121,6 +121,9 @@ private:
 	FrameHolder* FrameAtLocked(int n) const;
 	// Free frames before the one on screen. Caller holds buffer_mutex_.
 	void FreeShownFramesLocked();
+	// Pick the YUV->RGB matrix and range the video is tagged with (BT.709 for
+	// HD, BT.601 for SD) instead of swscale's BT.601-only default.
+	void SetColorspace(const avcodec::AVFrame* frame);
 
 	avcodec::AVStream* av_stream_;
 	avcodec::AVPixelFormat av_pixel_format_;	/* pixel format of output surface */
