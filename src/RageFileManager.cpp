@@ -1134,6 +1134,10 @@ unsigned int GetHashForDirectory( const RString &sDir )
 	{
 		const RString sFilePath = sDir + arrayFiles[i];
 		hash += GetHashForFile( sFilePath );
+		// The file hash covers only size and modified time, which a rename
+		// keeps, so renaming a file (e.g. a clip to "<Song>-preview.mov") left
+		// the song cache stale. Count the name too.
+		hash += GetHashForString( arrayFiles[i] );
 	}
 
 	return hash; 
