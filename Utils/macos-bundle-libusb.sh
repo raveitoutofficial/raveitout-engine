@@ -53,7 +53,9 @@ build_libs() {
   tar -xjf "$WORK/dl/libusb-compat-$COMPAT_VER.tar.bz2" -C "$WORK/src"
 
   ( cd "$WORK/src/libusb-$LIBUSB_VER"
-    CFLAGS=$flags LDFLAGS=$flags ./configure --prefix="$PREFIX" \
+    # pipe2 exists only in the macOS 27+ SDK; on older macOS it is a NULL weak symbol and
+    # libusb_init crashes. Never use it (we target 11.0).
+    ac_cv_func_pipe2=no CFLAGS=$flags LDFLAGS=$flags ./configure --prefix="$PREFIX" \
       --disable-static --disable-dependency-tracking >/dev/null
     make -j"$jobs" >/dev/null && make install >/dev/null )
 
