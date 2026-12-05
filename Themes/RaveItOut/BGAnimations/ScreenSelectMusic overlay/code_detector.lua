@@ -47,6 +47,9 @@ CodeMessageCommand = function(self, params)
 		self:play()
 		GAMESTATE:ApplyGameCommand("mod,"..(GAMESTATE:GetPlayerState(params.PlayerNumber):GetCurrentPlayerOptions():XMod()-0.5).."x",params.PlayerNumber);	
 	end;
+	if params.Name == 'SpeedUp' or params.Name == 'SpeedDown' then
+		MESSAGEMAN:Broadcast("SpeedModChanged",{Player=params.PlayerNumber});
+	end;
 end;
 };
 

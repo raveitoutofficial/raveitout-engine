@@ -189,6 +189,22 @@ return Def.ActorFrame{
 				end;
 			end;
 		};]]
+		--Speed watcher: the labels below must always show the speed the game
+		--will really use. Several things change it (AV menu, X-mod list, speed
+		--codes, profile load) and not all of them announce it, so check the live
+		--value a few times a second and refresh the labels when it changes.
+		Def.Actor{
+			OnCommand=cmd(queuecommand,"Poll");
+			PollCommand=function(self)
+				local po = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions();
+				local key = tostring(po:CMod()).."/"..tostring(po:MMod()).."/"..tostring(po:XMod());
+				if self.lastSpeed and key ~= self.lastSpeed then
+					MESSAGEMAN:Broadcast("SpeedModChanged",{Player=pn});
+				end;
+				self.lastSpeed = key;
+				self:sleep(0.25):queuecommand("Poll");
+			end;
+		};
 		LoadActor(THEME:GetPathG("","_Figures/circle"))..{
 			InitCommand=cmd(setsize,30,30;x,-40*negativeOffset;y,THEME:GetMetric("ScreenSelectMusic","SpeedInfoY")+27+txytune);
 		};
