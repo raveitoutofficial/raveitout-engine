@@ -5,6 +5,9 @@ This is the engine for **Rave It Out**, with a native Apple Silicon port. It's b
 on StepAMWorks (below), a fork of StepMania. The Rave It Out theme and noteskins are
 included. No songs are included; put your own in the `Songs` folder.
 
+**This is the `metal-renderer` branch:** the same game drawn with Apple's Metal instead of
+OpenGL. It's still being tested. For the OpenGL build, use the `arm64-macos` branch.
+
 ## Build it yourself on a Mac (Apple Silicon)
 
 You don't need any programming experience for this. It takes about 15-30 minutes,
@@ -28,7 +31,7 @@ internet connection. Homebrew is *not* needed.
 3. **Download the code.** Copy this into Terminal and press Return:
 
    ```bash
-   cd ~/Desktop && git clone --depth 1 --branch arm64-macos https://github.com/raveitoutofficial/raveitout-engine.git
+   cd ~/Desktop && git clone --depth 1 --branch metal-renderer https://github.com/raveitoutofficial/raveitout-engine.git
    ```
 
    This makes a `raveitout-engine` folder on your Desktop.
