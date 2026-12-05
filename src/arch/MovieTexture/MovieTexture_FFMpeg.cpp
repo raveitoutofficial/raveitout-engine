@@ -498,6 +498,7 @@ bool MovieDecoder_FFMpeg::GetFrame(RageSurface* pSurface)
 			LOG->Warn("Cannot initialize sws conversion context for (%d,%d) %d->%d", GetWidth(), GetHeight(), av_stream_codec_->pix_fmt, av_pixel_format_);
 			return false;
 		}
+		SetColorspace(f->frame);
 	}
 
 	avcodec::sws_scale(av_sws_context_,
@@ -514,6 +515,55 @@ bool MovieDecoder_FFMpeg::GetFrame(RageSurface* pSurface)
 	display_frame_num_++;
 	FreeShownFramesLocked();
 	return false;
+}
+
+void MovieDecoder_FFMpeg::SetColorspace(const avcodec::AVFrame* frame)
+{
+	// The frame's tags are the most reliable; fall back to the stream's.
+	avcodec::AVColorSpace spc = frame->colorspace;
+	if (spc == avcodec::AVCOL_SPC_UNSPECIFIED) {
+		spc = av_stream_codec_->colorspace;
+	}
+	avcodec::AVColorRange range = frame->color_range;
+	if (range == avcodec::AVCOL_RANGE_UNSPECIFIED) {
+		range = av_stream_codec_->color_range;
+	}
+
+	int cs;
+	const char* why = "tagged";
+	switch (spc)
+	{
+	case avcodec::AVCOL_SPC_BT709:      cs = SWS_CS_ITU709; break;
+	case avcodec::AVCOL_SPC_SMPTE170M:
+	case avcodec::AVCOL_SPC_BT470BG:    cs = SWS_CS_ITU601; break;
+	case avcodec::AVCOL_SPC_FCC:        cs = SWS_CS_FCC; break;
+	case avcodec::AVCOL_SPC_SMPTE240M:  cs = SWS_CS_SMPTE240M; break;
+	case avcodec::AVCOL_SPC_BT2020_NCL:
+	case avcodec::AVCOL_SPC_BT2020_CL:  cs = SWS_CS_BT2020; break;
+	default:
+		// Untagged: the usual player convention, HD is BT.709, SD is BT.601.
+		cs = GetHeight() >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+		why = "untagged, guessed from size";
+		break;
+	}
+
+	// JPEG-range ("full") YUV, either tagged or implied by the yuvj formats.
+	const avcodec::AVPixelFormat pf = av_stream_codec_->pix_fmt;
+	const int srcFull = (range == avcodec::AVCOL_RANGE_JPEG
+		|| pf == avcodec::AV_PIX_FMT_YUVJ420P || pf == avcodec::AV_PIX_FMT_YUVJ422P
+		|| pf == avcodec::AV_PIX_FMT_YUVJ444P) ? 1 : 0;
+
+	int* invTable; int* table; int oldSrcRange, oldDstRange, brightness, contrast, saturation;
+	if (avcodec::sws_getColorspaceDetails(av_sws_context_, &invTable, &oldSrcRange,
+		&table, &oldDstRange, &brightness, &contrast, &saturation) < 0)
+	{
+		return; // Not a YUV source (or swscale refuses): keep its default.
+	}
+	avcodec::sws_setColorspaceDetails(av_sws_context_, avcodec::sws_getCoefficients(cs), srcFull,
+		table, oldDstRange, brightness, contrast, saturation);
+	LOG->Trace("Movie colour: %s, %s range (%s)",
+		cs == SWS_CS_ITU709 ? "BT.709" : cs == SWS_CS_BT2020 ? "BT.2020" : cs == SWS_CS_ITU601 ? "BT.601" : "other",
+		srcFull ? "full" : "limited", why);
 }
 
 static RString averr_ssprintf(int err, const char* fmt, ...)
