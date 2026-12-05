@@ -41,11 +41,11 @@ CodeMessageCommand = function(self, params)
 
 	if params.Name == 'SpeedUp' then
 		self:play()
-		GAMESTATE:ApplyGameCommand("mod,"..(GAMESTATE:GetPlayerState(params.PlayerNumber):GetCurrentPlayerOptions():XMod()+0.5).."x",params.PlayerNumber);
+		GAMESTATE:ApplyGameCommand("mod,"..(GAMESTATE:GetPlayerState(params.PlayerNumber):GetPlayerOptions("ModsLevel_Preferred"):XMod()+0.5).."x",params.PlayerNumber);
 			
 	elseif params.Name == 'SpeedDown' then
 		self:play()
-		GAMESTATE:ApplyGameCommand("mod,"..(GAMESTATE:GetPlayerState(params.PlayerNumber):GetCurrentPlayerOptions():XMod()-0.5).."x",params.PlayerNumber);	
+		GAMESTATE:ApplyGameCommand("mod,"..(GAMESTATE:GetPlayerState(params.PlayerNumber):GetPlayerOptions("ModsLevel_Preferred"):XMod()-0.5).."x",params.PlayerNumber);	
 	end;
 	if params.Name == 'SpeedUp' or params.Name == 'SpeedDown' then
 		MESSAGEMAN:Broadcast("SpeedModChanged",{Player=params.PlayerNumber});

@@ -193,10 +193,13 @@ return Def.ActorFrame{
 		--will really use. Several things change it (AV menu, X-mod list, speed
 		--codes, profile load) and not all of them announce it, so check the live
 		--value a few times a second and refresh the labels when it changes.
+		--Read the Preferred level: BeginStage copies it into the stage, so it is
+		--what gameplay uses. Current can hold the machine default (m300) left by
+		--applydefaultoptions on the play-mode screen until the song starts.
 		Def.Actor{
 			OnCommand=cmd(queuecommand,"Poll");
 			PollCommand=function(self)
-				local po = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions();
+				local po = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred");
 				local key = tostring(po:CMod()).."/"..tostring(po:MMod()).."/"..tostring(po:XMod());
 				if self.lastSpeed and key ~= self.lastSpeed then
 					MESSAGEMAN:Broadcast("SpeedModChanged",{Player=pn});
@@ -211,9 +214,9 @@ return Def.ActorFrame{
 		LoadFont("monsterrat/_montserrat semi bold 60px")..{								--SPEEDMOD Display
 			InitCommand=cmd(x,-40*negativeOffset;y,THEME:GetMetric("ScreenSelectMusic","SpeedInfoY")+27+txytune;zoom,0.215;maxwidth,130;skewx,-0.25;diffuse,color(".2,.2,.2,1"));
 			OnCommand=function(self)
-				local xmod = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions():XMod();
-				local cmod = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions():CMod();
-				local mmod = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions():MMod();
+				local xmod = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred"):XMod();
+				local cmod = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred"):CMod();
+				local mmod = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred"):MMod();
 				local curmod;
 				if cmod then
 					curmod = cmod
@@ -242,9 +245,9 @@ return Def.ActorFrame{
 			OnCommand=function(self)
 				local steps = GAMESTATE:GetCurrentSong()
 				if steps and not steps:IsDisplayBpmRandom() then
-					local xmod = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions():XMod();
-					local cmod = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions():CMod();
-					local mmod = GAMESTATE:GetPlayerState(pn):GetCurrentPlayerOptions():MMod();
+					local xmod = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred"):XMod();
+					local cmod = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred"):CMod();
+					local mmod = GAMESTATE:GetPlayerState(pn):GetPlayerOptions("ModsLevel_Preferred"):MMod();
 					local equSpeed
 					if cmod then
 						equSpeed = cmod
