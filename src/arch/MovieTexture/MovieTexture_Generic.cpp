@@ -367,15 +367,12 @@ void MovieTexture_Generic::UpdateFrame()
 	if (m_pDecoder->GetFrame(m_pSurface) && m_bLoop) {
 		LOG->Trace("File \"%s\" looping", GetID().filename.c_str());
 		m_pDecoder->Rewind();
-		// There's a gap in the audio when the music preview loops. This value
-		// is dynamic based on the ending and starting beats (see
-		// GameSoundManager.cpp::StartMusic).
-		//
-		// This means that the video will be off-sync during the loop, since
-		// the movie texture doesn't have access to the SoundManager's offset.
-		// Until it does, we can either freeze at the end of the video banner,
-		// or give it a best effort approximation (0.5 seconds).
-		m_fClock = 0.5;
+		// Restart the clock with the video. Upstream set it to 0.5 s here as a
+		// guess at the music preview's loop gap, but that made the first half
+		// second of every loop (all those frames already "due") flash by at
+		// high speed before playback settled. The video loops on its own; it
+		// is not tied to the music preview.
+		m_fClock = 0;
 	};
 
 	if (m_pTextureLock != nullptr) {
